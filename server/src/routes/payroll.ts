@@ -93,6 +93,11 @@ export async function payrollRoutes(app: FastifyInstance) {
                        group by a.user_id order by name`, p),
         one<any>(c, 'select clinic_fund_percent from orgs where id = $1', [m.org_id]),
       ]);
+      // Fonddan ishlatilgan: davrdagi barcha xarajatlar, shifokor / hamshira / texnikka berilgan pul bundan mustasno.
+      const used = await one<any>(c, `select coalesce(sum(mm.amount), 0)::bigint s from money_moves mm left join counterparties k on k.id = mm.counterparty_id
+                                       where mm.org_id = $1 and mm.branch_id = $2 and mm.kind = 'expense'
+                                         and mm.moved_at >= $3::date and mm.moved_at < $4::date + 1
+                                         and (k.id is null or k.type not in ('doctor', 'assistant', 'technician'))`, p);
       const docs = new Map<string, number>(); const techs = new Map<string, number>();
       for (const s of shares) {
         const k = s.doc_id ?? '-';
@@ -111,7 +116,82 @@ export async function payrollRoutes(app: FastifyInstance) {
       const sum = (r: { amount: number }[]) => r.reduce((a, x) => a + x.amount, 0);
       const fund = Math.round((income * fundPct) / 100);
       const profit = income - sum(doctors) - sum(technicians) - sum(nurseRows) - fund;
-      return { income, doctors, technicians, nurses: nurseRows, fund_percent: fundPct, fund, profit };
+      return { income, doctors, technicians, nurses: nurseRows, fund_percent: fundPct, fund, fund_used: Number(used?.s ?? 0), profit };
+    });
+  });
+
+  // ---------- Kontragentlar → Shifokorlar / Hamshiralar: hisoblangan, berilgan, qarz ----------
+  // Hisoblangan (payroll_start dan): shifokorga — to'lovlardagi ulush, hamshiraga — kunlik + obed. Undan oldingi qo'lda
+  // kiritilgan hisoblar va to'lovlar — "eski qoldiq". Hammasi joriy filial bo'yicha.
+  const KIND = z.enum(['doctor', 'assistant']);
+  const accruals = async (c: any, org: string, branch: string, kind: 'doctor' | 'assistant', from: string, to: string) => {
+    const map = new Map<string, number>();
+    if (from > to) return map;
+    const rows = kind === 'doctor'
+      ? await many<any>(c, `select coalesce(mm.doctor_id, a.doctor_id) uid, sum(s.o_share)::bigint v
+                              from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
+                              left join acts a on a.id = mm.act_id group by 1`, [org, branch, from, to])
+      : await many<any>(c, `select user_id uid, sum(daily_rate + lunch)::bigint v from staff_attendance
+                             where org_id = $1 and branch_id = $2 and work_date between $3 and $4 group by 1`, [org, branch, from, to]);
+    for (const r of rows) if (r.uid) map.set(r.uid, Number(r.v));
+    return map;
+  };
+
+  app.get<{ Querystring: Record<string, string> }>('/api/staff-ledger', async (req) => {
+    const m = requireMember(req);
+    const q = z.object({ branch_id: z.string().uuid(), kind: KIND }).parse(req.query);
+    if (!can(m, 'cashbox.view', q.branch_id)) throw forbidden();
+    return tx(m.user_id, async (c) => {
+      const org = await one<any>(c, `select payroll_start::text start, ((now() at time zone 'Asia/Tashkent')::date)::text today from orgs where id = $1`, [m.org_id]);
+      const acc = await accruals(c, m.org_id, q.branch_id, q.kind, org.start, org.today);
+      const rows = await many<any>(c, `
+        select k.id, k.name, k.archived, k.member_user_id, (select full_name from members where user_id = k.member_user_id and org_id = k.org_id) member_name,
+               coalesce((select sum(amount) from counterparty_invoices i where i.counterparty_id = k.id and i.branch_id = $2 and i.inv_date < $3::date), 0)::bigint inv_old,
+               coalesce((select sum(amount) from counterparty_invoices i where i.counterparty_id = k.id and i.branch_id = $2 and i.inv_date >= $3::date), 0)::bigint inv_new,
+               coalesce((select sum(amount) from money_moves mm where mm.counterparty_id = k.id and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at < $3::date), 0)::bigint paid_old,
+               coalesce((select sum(amount) from money_moves mm where mm.counterparty_id = k.id and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at >= $3::date), 0)::bigint paid_new
+          from counterparties k where k.org_id = $1 and k.type = $4 order by k.archived, k.name`, [m.org_id, q.branch_id, org.start, q.kind]);
+      const linked = new Set(rows.map((r) => r.member_user_id).filter(Boolean));
+      const out = rows.map((r) => {
+        const old = Number(r.inv_old) - Number(r.paid_old);
+        const accrued = (r.member_user_id ? acc.get(r.member_user_id) ?? 0 : 0) + Number(r.inv_new);
+        const paid = Number(r.paid_new);
+        return { id: r.id, name: r.name, archived: r.archived, member_user_id: r.member_user_id, member_name: r.member_name, old_balance: old, accrued, paid, debt: old + accrued - paid,
+          done_all: Number(r.inv_old) + accrued, paid_all: Number(r.paid_old) + paid };
+      });
+      // Hisob-kitobi bor, lekin kontragentga bog'lanmagan xodimlar — "kontragent yaratish" taklifi uchun.
+      const free = [...acc.entries()].filter(([uid, v]) => !linked.has(uid) && v !== 0);
+      const names = free.length ? await many<any>(c, 'select user_id, full_name from members where org_id = $1 and user_id = any($2)', [m.org_id, free.map(([u]) => u)]) : [];
+      return { start: org.start, rows: out, unlinked: free.map(([uid, v]) => ({ user_id: uid, name: names.find((x) => x.user_id === uid)?.full_name ?? '—', accrued: v })) };
+    });
+  });
+
+  app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/api/staff-ledger/:id', async (req) => {
+    const m = requireMember(req);
+    const q = z.object({ branch_id: z.string().uuid(), from: DATE, to: DATE }).parse(req.query);
+    if (!can(m, 'cashbox.view', q.branch_id)) throw forbidden();
+    return tx(m.user_id, async (c) => {
+      const k = await one<any>(c, `select id, name, type, member_user_id, phone, (select full_name from members where user_id = k.member_user_id and org_id = k.org_id) member_name
+                                     from counterparties k where id = $1 and org_id = $2 and type in ('doctor', 'assistant')`, [req.params.id, m.org_id]);
+      if (!k) throw notFound('Kontragent topilmadi');
+      const org = await one<any>(c, 'select payroll_start::text start from orgs where id = $1', [m.org_id]);
+      const from = q.from > org.start ? q.from : org.start;
+      const uid = k.member_user_id;
+      const lines = !uid || from > q.to ? [] : k.type === 'doctor'
+        ? await many(c, `select mm.id, mm.moved_at at, mm.kind, mm.amount, pt.full_name who, cb.name box, s.o_works works, s.o_base base, s.o_share share
+                           from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
+                           left join acts a on a.id = mm.act_id left join patients pt on pt.id = mm.patient_id join cashboxes cb on cb.id = mm.cashbox_id
+                          where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [m.org_id, q.branch_id, from, q.to, uid])
+        : await many(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
+                            and work_date between $3 and $4 order by work_date`, [m.org_id, q.branch_id, from, q.to, uid]);
+      const [payments, invoices] = await Promise.all([
+        many(c, `select mm.id, mm.moved_at, mm.amount, mm.note, cb.name box from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id
+                  where mm.counterparty_id = $1 and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at >= $3::date and mm.moved_at < $4::date + 1
+                  order by mm.moved_at`, [k.id, q.branch_id, q.from, q.to]),
+        many(c, `select id, inv_date, description, amount from counterparty_invoices where counterparty_id = $1 and branch_id = $2 and inv_date between $3 and $4
+                  order by inv_date`, [k.id, q.branch_id, q.from, q.to]),
+      ]);
+      return { ...k, start: org.start, lines, payments, invoices };
     });
   });
 }

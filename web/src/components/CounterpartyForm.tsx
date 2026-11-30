@@ -2,12 +2,13 @@ import { useState } from 'react';
 import { Lock, Pencil, Plus, Trash2 } from 'lucide-react';
 import { db } from '@/lib/api';
 import { useAction, useList } from '@/lib/hooks';
+import { useOrg } from '@/lib/auth';
 import type { Counterparty, CounterpartyKind, CounterpartyType } from '@/lib/types';
 import { Button, Field, Input, Modal, Select, Switch, Textarea } from './ui';
 
 /** Majburiy turlar (o'chirib bo'lmaydi): ombor va laboratoriya shularga bog'langan. */
 export const CP_BUILTIN: Record<Exclude<CounterpartyType, 'other'>, string> = {
-  doctor: 'Shifokor', assistant: 'Assistent', technician: 'Texnik', supplier: 'Yetkazib beruvchi',
+  doctor: 'Shifokor', assistant: 'Hamshira', technician: 'Texnik', supplier: 'Yetkazib beruvchi',
 };
 
 /**
@@ -27,11 +28,12 @@ export function useCpTypes() {
 const fromKey = (k: string): { type: CounterpartyType; type_id: string | null } => (k.startsWith('c:') ? { type: 'other', type_id: k.slice(2) } : { type: k as CounterpartyType, type_id: null });
 
 type F = Omit<Counterparty, 'id' | 'org_id'>;
-const EMPTY: F = { type: 'other', type_id: null, name: '', phone: '', email: '', address: '', contact_person: '', inn: '', bank_name: '', bank_account: '', mfo: '', note: '', archived: false, website: '' };
+const EMPTY: F = { type: 'other', type_id: null, member_user_id: null, name: '', phone: '', email: '', address: '', contact_person: '', inn: '', bank_name: '', bank_account: '', mfo: '', note: '', archived: false, website: '' };
 
 /** Kontragent oynasi. Ombordan ochilganda tur "Yetkazib beruvchi" bilan qotiriladi. */
-export function CounterpartyForm({ cp, fixedType, onClose }: { cp?: Counterparty; fixedType?: CounterpartyType; onClose: () => void }) {
-  const [f, setF] = useState<F>(() => (cp ? { ...EMPTY, ...cp } : { ...EMPTY, type: fixedType ?? 'other' }));
+export function CounterpartyForm({ cp, fixedType, presetKey, onClose }: { cp?: Counterparty; fixedType?: CounterpartyType; presetKey?: string; onClose: () => void }) {
+  const [f, setF] = useState<F>(() => (cp ? { ...EMPTY, ...cp } : { ...EMPTY, ...(presetKey ? fromKey(presetKey) : { type: fixedType ?? 'other' }) }));
+  const { members } = useOrg();
   const ct = useCpTypes();
   const [types, setTypes] = useState(false);
   const tkey = f.type === 'other' ? (f.type_id ? `c:${f.type_id}` : '') : f.type;
@@ -40,6 +42,7 @@ export function CounterpartyForm({ cp, fixedType, onClose }: { cp?: Counterparty
   const save = useAction(() => {
     if (!f.name.trim()) throw new Error('Nomini kiriting');
     if (f.type === 'other' && !f.type_id) throw new Error('Turini tanlang');
+    if (f.type !== 'doctor' && f.type !== 'assistant') f.member_user_id = null;
     const { ...row } = f;
     return cp ? db.update('counterparties', cp.id, row) : db.insert('counterparties', row);
   }, { invalidate: ['counterparties', ['stock']], success: 'Saqlandi', onDone: onClose });
@@ -65,6 +68,14 @@ export function CounterpartyForm({ cp, fixedType, onClose }: { cp?: Counterparty
               {!fixedType && <Button type="button" onClick={() => setTypes(true)} title="Turlarni boshqarish">Turlar</Button>}
             </span>)}
           </Field>
+          {(f.type === 'doctor' || f.type === 'assistant') && (
+            <Field label="Dasturdagi xodim" className="sm:col-span-2">{(id) => (
+              <Select id={id} value={f.member_user_id ?? ''} onChange={(e) => setF({ ...f, member_user_id: e.target.value || null })}>
+                <option value="">— tanlanmagan (avtomatik hisob yozilmaydi) —</option>
+                {members.filter((x) => x.is_active || x.user_id === f.member_user_id).map((x) => <option key={x.user_id} value={x.user_id}>{x.full_name}</option>)}
+              </Select>)}
+            </Field>
+          )}
           <Field label="Mas’ul shaxs">{(id) => <Input id={id} value={f.contact_person ?? ''} onChange={s('contact_person')} />}</Field>
           <Field label="Telefon">{(id) => <Input id={id} type="tel" value={f.phone ?? ''} onChange={s('phone')} />}</Field>
           <Field label="Email">{(id) => <Input id={id} type="email" value={f.email ?? ''} onChange={s('email')} />}</Field>

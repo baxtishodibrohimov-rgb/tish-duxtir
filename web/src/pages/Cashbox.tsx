@@ -13,6 +13,7 @@ import { PatientPicker } from '@/components/PatientPicker';
 import { Button, Card, Empty, Field, Input, Modal, PageLoader, PillTabs, Select, TD, TH, cx } from '@/components/ui';
 import { TechList, TechProfile } from './Technicians';
 import { Distribution } from './Distribution';
+import { StaffList, StaffProfile, useLedger, type StaffKind } from './StaffLedger';
 import type { TechRow } from '@/lib/lab';
 
 type Sub = 'boxes' | 'ops' | 'parties' | 'expenses';
@@ -601,19 +602,29 @@ interface Invoice { id: string; counterparty_id: string; inv_date: string; descr
 
 /** Kontragentlar: barchasi yoki texniklar (laboratoriya hisob-kitobi). */
 function Parties() {
-  const [mode, setMode] = useQueryParam<'all' | 'tech'>('cp', 'all');
+  // Bo'limlar: Hammasi · Shifokorlar · Hamshiralar · Texniklar · Sotuvchilar · klinika turlari (Kommunal, Soliq, ...).
+  const [mode, setMode] = useQueryParam<string>('cp', 'all');
   const [tech, setTech] = useQueryParam<string>('tech', '');
+  const [staff, setStaff] = useQueryParam<string>('staff', '');
+  const [skind, setSkind] = useQueryParam<string>('sk', 'doctor');
+  const ct = useCpTypes();
   if (tech) return <TechProfile id={tech} onBack={() => setTech('')} />;
+  if (staff) return <StaffProfile id={staff} kind={skind as StaffKind} onBack={() => setStaff('')} />;
+  const openStaff = (id: string, k: StaffKind) => { setSkind(k); setStaff(id); };
+  const tabs = [{ key: 'all', label: 'Hammasi' }, { key: 'doctor', label: 'Shifokorlar' }, { key: 'assistant', label: 'Hamshiralar' },
+    { key: 'technician', label: 'Texniklar' }, { key: 'supplier', label: 'Sotuvchilar' }, ...ct.kinds.map((k) => ({ key: `c:${k.id}`, label: k.name }))];
   return (
     <div className="flex flex-col gap-3">
-      <PillTabs tabs={[{ key: 'all', label: 'Barcha kontragentlar' }, { key: 'tech', label: 'Texniklar' }]} value={mode} onChange={setMode} />
-      {mode === 'tech' ? <TechList onOpen={setTech} /> : <AllParties onTech={setTech} />}
+      <PillTabs tabs={tabs} value={tabs.some((t) => t.key === mode) ? mode : 'all'} onChange={setMode} />
+      {mode === 'technician' ? <TechList onOpen={setTech} />
+        : mode === 'doctor' || mode === 'assistant' ? <StaffList kind={mode} onOpen={(id) => openStaff(id, mode)} />
+        : <AllParties key={mode} fixedKey={mode === 'all' ? undefined : mode} onTech={setTech} onStaff={openStaff} />}
     </div>
   );
 }
 
 /** Kontragentlar: jadval (saralash, filtr) va kontragent sahifasi (hisoblar va to'lovlar). */
-function AllParties({ onTech }: { onTech: (id: string) => void }) {
+function AllParties({ onTech, onStaff, fixedKey }: { onTech: (id: string) => void; onStaff: (id: string, k: StaffKind) => void; fixedKey?: string }) {
   const { can, branch } = useOrg();
   const [type, setType] = useState('');
   const [f, setF] = useState({ name: '', phone: '', email: '', web: '', note: '' });
@@ -630,11 +641,16 @@ function AllParties({ onTech }: { onTech: (id: string) => void }) {
   const debts = useQuery({ queryKey: ['stock', 'debts', branch.id], queryFn: () => http.get<Debt[]>(`/api/stock/supplier-debts?branch_id=${branch.id}`) });
   // Texnik: bemorlar to'lagan sari hisoblangan laboratoriya ulushi ham "bajarilgan"ga kiradi.
   const techs = useQuery({ queryKey: ['lab', 'technicians', branch.id], queryFn: () => http.get<TechRow[]>(`/api/lab/technicians?branch_id=${branch.id}`) });
-  const doneOf = (id: string) => (inv.data ?? []).filter((x) => x.counterparty_id === id).reduce((a, x) => a + x.amount, 0) + (debts.data?.find((d) => d.counterparty_id === id)?.purchased ?? 0)
+  // Shifokor / hamshira: avtomatik hisoblangan pul (1-dekabrdan) bilan.
+  const ledD = useLedger('doctor'), ledA = useLedger('assistant');
+  const led = (id: string) => ledD.data?.rows.find((r) => r.id === id) ?? ledA.data?.rows.find((r) => r.id === id);
+  const doneOf0 = (id: string) => (inv.data ?? []).filter((x) => x.counterparty_id === id).reduce((a, x) => a + x.amount, 0) + (debts.data?.find((d) => d.counterparty_id === id)?.purchased ?? 0)
     + (techs.data?.find((t) => t.id === id)?.earned ?? 0);
-  const paidOf = (id: string) => (pays.data ?? []).filter((x) => x.counterparty_id === id).reduce((a, x) => a + x.amount, 0);
+  const doneOf = (id: string) => led(id)?.done_all ?? doneOf0(id);
+  const paidOf = (id: string) => led(id)?.paid_all ?? paidOf0(id);
+  const paidOf0 = (id: string) => (pays.data ?? []).filter((x) => x.counterparty_id === id).reduce((a, x) => a + x.amount, 0);
   const has = (v: string | null | undefined, n: string) => !n || (v ?? '').toLowerCase().includes(n.toLowerCase());
-  const rows = (cps.data ?? []).filter((c) => (!type || ct.keyOf(c) === type) && has(c.name, f.name) && has(c.phone, f.phone) && has(c.email, f.email) && has(c.website, f.web) && has(c.note, f.note))
+  const rows = (cps.data ?? []).filter((c) => (fixedKey ? ct.keyOf(c) === fixedKey : !type || ct.keyOf(c) === type) && has(c.name, f.name) && has(c.phone, f.phone) && has(c.email, f.email) && has(c.website, f.web) && has(c.note, f.note))
     .map((c) => ({ c, done: doneOf(c.id), paid: paidOf(c.id), bal: paidOf(c.id) - doneOf(c.id) }))
     .sort((a, b) => {
       const k = sort.k; const va = k === 'bal' ? a.bal : k === 'done' ? a.done : k === 'paid' ? a.paid : String((a.c as unknown as Record<string, unknown>)[k] ?? '');
@@ -676,7 +692,7 @@ function AllParties({ onTech }: { onTech: (id: string) => void }) {
             {rows.length === 0 && <tr><td colSpan={10} className="p-8 text-center text-sub">Filtr bo‘yicha kontragent topilmadi.</td></tr>}
             {rows.map(({ c, done, paid, bal }) => (
               <tr key={c.id} className="border-t border-line hover:bg-surface">
-                <td className="px-2.5 py-2"><button type="button" onClick={() => (c.type === 'technician' ? onTech(c.id) : setProf(c.id))} title="Kontragent kartasini ochish" className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"><UserRound size={14} />{c.name}</button></td>
+                <td className="px-2.5 py-2"><button type="button" onClick={() => (c.type === 'technician' ? onTech(c.id) : c.type === 'doctor' || c.type === 'assistant' ? onStaff(c.id, c.type) : setProf(c.id))} title="Kontragent kartasini ochish" className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"><UserRound size={14} />{c.name}</button></td>
                 <td className="px-2.5 py-2">{ct.labelOf(c)}</td>
                 <td className="px-2.5 py-2">{c.phone}</td>
                 <td className="px-2.5 py-2">{c.email}</td>
@@ -695,7 +711,7 @@ function AllParties({ onTech }: { onTech: (id: string) => void }) {
         <span>Jami: <b className="text-fg">{rows.length}</b></span>
         <XlsBtn onClick={() => downloadXlsx('Kontragentlar.xlsx', [{ name: 'Kontragentlar', rows: [COLS.map((c) => c[1]), ...rows.map(({ c, done, paid, bal }) => [c.name, ct.labelOf(c), c.phone ?? '', c.email ?? '', c.website ?? '', c.note ?? '', bal, done, paid])] }])} />
       </div>
-      {open && <CounterpartyForm cp={open === 'new' ? undefined : open} onClose={() => setOpen(null)} />}
+      {open && <CounterpartyForm cp={open === 'new' ? undefined : open} presetKey={fixedKey} onClose={() => setOpen(null)} />}
       {typesOpen && <CpTypesModal onClose={() => setTypesOpen(false)} />}
     </div>
   );

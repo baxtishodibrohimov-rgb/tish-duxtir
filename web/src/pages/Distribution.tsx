@@ -9,7 +9,7 @@ import { downloadXlsx, fileSafe, type XCell } from '@/lib/xlsx';
 import { cx } from '@/components/ui';
 
 interface Row { id: string | null; name: string; amount: number; days?: number; daily?: number; lunch?: number }
-interface Dist { income: number; doctors: Row[]; technicians: Row[]; nurses: Row[]; fund_percent: number; fund: number; profit: number }
+interface Dist { income: number; doctors: Row[]; technicians: Row[]; nurses: Row[]; fund_percent: number; fund: number; fund_used: number; profit: number }
 interface Att { user_id: string; full_name: string; color: string; role: string; present: boolean; rate: number; lunch: number }
 
 /**
@@ -27,7 +27,8 @@ export function Distribution({ from, to, label }: { from: string; to: string; la
     { key: 'doc', label: 'Shifokorlarga', tone: '#7c3aed', amount: sum(d.doctors), rows: d.doctors, hint: 'praysdagi ulush, to‘lovga proporsional' },
     { key: 'tech', label: 'Texniklarga', tone: '#c026d3', amount: sum(d.technicians), rows: d.technicians, hint: 'lab narxi, to‘lovga proporsional' },
     { key: 'nurse', label: 'Hamshiralarga', tone: '#0891b2', amount: sum(d.nurses), rows: d.nurses, hint: 'kunlik + obed, ishlagan kunlar' },
-    { key: 'fund', label: `Klinika fondi ${d.fund_percent}%`, tone: '#d97706', amount: d.fund, hint: 'kommunal, soliq va boshqa xarajatlar uchun' },
+    { key: 'fund', label: `Klinika fondi ${d.fund_percent}%`, tone: '#d97706', amount: d.fund,
+      hint: `xarajatlar uchun · ishlatildi ${money(d.fund_used)} · ${d.fund - d.fund_used >= 0 ? `qoldi ${money(d.fund - d.fund_used)}` : `oshib ketdi ${money(d.fund_used - d.fund)}`}` },
   ];
   const pct = (v: number) => (d.income ? Math.round((v * 100) / d.income) : 0);
   const per = from === to ? dmy(from) : `${dmy(from)} – ${dmy(to)}`;
@@ -37,6 +38,7 @@ export function Distribution({ from, to, label }: { from: string; to: string; la
       rows.push([l.label, '', '', l.amount, pct(l.amount)]);
       for (const r of l.rows ?? []) rows.push(['', r.name, r.days ?? '', r.amount, '']);
     }
+    rows.push(['Fonddan ishlatildi', '', '', d.fund_used, ''], ['Fondda qoldi', '', '', d.fund - d.fund_used, '']);
     rows.push(['Klinika foydasi', '', '', d.profit, pct(d.profit)]);
     downloadXlsx(`Pul_taqsimoti_${fileSafe(branch.name)}_${from === to ? from : `${from}_${to}`}.xlsx`, [{ name: 'Taqsimot', rows, bold: [0, 2, 3, rows.length - 1], widths: [24, 28, 8, 16, 8] }]);
   };

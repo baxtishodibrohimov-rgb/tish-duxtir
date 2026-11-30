@@ -79,7 +79,7 @@ const R: Record<string, Resource> = {
   cashboxes: { table: 'cashboxes', scope: 'branch', read: null, write: 'settings.edit',
     columns: ['branch_id', 'name', 'method', 'position', 'archived'], filters: ['branch_id', 'archived'], order: 'position, name' },
   counterparties: { table: 'counterparties', scope: 'org', read: null, write: 'cashbox.edit',
-    columns: ['type', 'type_id', 'name', 'phone', 'email', 'address', 'contact_person', 'inn', 'bank_name', 'bank_account', 'mfo', 'note', 'archived', 'website'],
+    columns: ['type', 'type_id', 'member_user_id', 'name', 'phone', 'email', 'address', 'contact_person', 'inn', 'bank_name', 'bank_account', 'mfo', 'note', 'archived', 'website'],
     filters: ['type', 'type_id', 'archived'], search: ['name', 'phone', 'inn'], order: 'name',
     extraWrite: { perm: 'warehouse.admin', when: (r) => r.type === 'supplier' } },
   counterparty_types: { table: 'counterparty_types', scope: 'org', read: null, write: 'cashbox.edit',
@@ -132,7 +132,7 @@ const REFS: Record<string, string> = {
 const CATEGORY_REF: Record<string, string> = {
   price_items: 'price_categories', products: 'product_categories', money_moves: 'expense_categories',
 };
-const USER_REFS = ['doctor_id', 'assistant_id', 'assigned_to', 'responsible_id', 'curator_id'];
+const USER_REFS = ['doctor_id', 'assistant_id', 'assigned_to', 'responsible_id', 'curator_id', 'member_user_id'];
 
 async function checkRefs(c: Db, m: MemberCtx, res: Resource, row: Record<string, unknown>) {
   for (const [col, val] of Object.entries(row)) {
