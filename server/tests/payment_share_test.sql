@@ -73,3 +73,16 @@ do $$ declare t jsonb; begin
   assert (t ->> '3e100000-0000-0000-0000-000000000001')::bigint = 200000, format('texnik 200 000, %s', t);
 end $$;
 \echo OK: texnik ulushi to‘lovga proporsional
+-- Chegirma shifokor ulushini ham kamaytiradi: 350 000, ulush 120 000, chegirma 70 000 (20%) → to'liq to'lov 280 000 → 96 000.
+insert into patients (id, org_id, card_number, last_name, first_name) values ('9e100000-0000-0000-0000-000000000005', '1e100000-0000-0000-0000-000000000001', '5', 'Chegirma', 'Bemor');
+insert into acts (id, org_id, branch_id, patient_id, act_date, status, created_at, discount) values
+  ('ae100000-0000-0000-0000-000000000005', '1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000005', '2026-05-12', 'draft', '2026-05-12 10:00+05', 70000);
+insert into act_items (act_id, price_item_id, name, qty, price) values ('ae100000-0000-0000-0000-000000000005', '1f100000-0000-0000-0000-000000000001', 'Kanal', 1, 350000);
+update acts set status = 'closed' where id = 'ae100000-0000-0000-0000-000000000005';
+select pg_temp.pay('9e100000-0000-0000-0000-000000000005', 'income', 140000, '2026-05-12 12:00+05');
+select pg_temp.pay('9e100000-0000-0000-0000-000000000005', 'income', 140000, '2026-05-13 12:00+05');
+do $$ begin
+  assert pg_temp.share('2026-05-12') = 48000, format('yarmi 48 000, %s', pg_temp.share('2026-05-12'));
+  assert pg_temp.share('2026-05-13') = 48000, format('qolgani 48 000, %s', pg_temp.share('2026-05-13'));
+end $$;
+\echo OK: chegirma 20% — shifokor ulushi ham 20% kam (96 000)
