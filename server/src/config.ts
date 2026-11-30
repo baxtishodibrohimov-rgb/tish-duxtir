@@ -20,6 +20,9 @@ export const config = {
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),
   telegramToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
   telegramWebhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? '',
+  telegramApi: (process.env.TELEGRAM_API ?? 'https://api.telegram.org').replace(/\/+$/, ''),   // sinov uchun almashtirsa bo'ladi
+  // Telegram webhook manzili uchun saytning tashqi manzili.
+  publicUrl: (process.env.PUBLIC_URL ?? 'https://tishduxtir.com').replace(/\/+$/, ''),
 };
 
 if (isProd && config.jwtSecret.length < 32) throw new Error('JWT_SECRET kamida 32 belgi bo‘lishi kerak');

@@ -1,0 +1,211 @@
+// Telegram bot: kontragentni (shifokor, hamshira, texnik...) ulash va pul berilganda Excel hisobot yuborish.
+//   * Kartada "Telegramni ulash" → t.me/<bot>?start=<kod> havolasi → xodim botni ochadi → chat ID yoziladi.
+//   * Kassadan kontragentga pul berilsa (money_moves: expense) — bot xabar va .xlsx hisobot yuboradi.
+//   * Botda /hisobot — joriy qarz va hisobot.
+// Token va webhook siri faqat serverdagi .env da (TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET).
+import type { FastifyInstance } from 'fastify';
+import { randomBytes } from 'node:crypto';
+import { z } from 'zod';
+import { config } from '../config.js';
+import { pool, tx, one, many, type Db } from '../db.js';
+import { requireMember } from '../auth.js';
+import { can } from '../perms.js';
+import { bad, forbidden, notFound, HttpError } from '../errors.js';
+import { staffSummary, staffLines, techSummary, today } from '../ledger.js';
+import { buildXlsx, fileSafe, type XCell, type XSheet } from '../xlsx.js';
+
+let botUsername: string | null = null;
+const API = () => `${config.telegramApi}/bot${config.telegramToken}`;
+const enabled = () => !!config.telegramToken;
+
+async function tg<T = any>(method: string, body: Record<string, unknown>): Promise<T> {
+  const r = await fetch(`${API()}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  const j: any = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(`Telegram ${method}: ${j.description ?? r.status}`);
+  return j.result as T;
+}
+
+async function sendDocument(chatId: number | string, filename: string, bytes: Uint8Array, caption?: string) {
+  const fd = new FormData();
+  fd.set('chat_id', String(chatId));
+  if (caption) fd.set('caption', caption.slice(0, 1000));
+  fd.set('document', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
+  const r = await fetch(`${API()}/sendDocument`, { method: 'POST', body: fd });
+  const j: any = await r.json().catch(() => ({}));
+  if (!j.ok) throw new Error(`Telegram sendDocument: ${j.description ?? r.status}`);
+}
+
+const som = (n: number) => `${Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ')} so‘m`;
+const dmy = (s: string | Date) => { const d = new Date(s); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`; };
+const dmyIso = (s: string) => s.split('-').reverse().join('.');
+
+/** Kontragent hisoboti: xabar matni va Excel (filial bo'yicha). */
+async function buildReport(c: Db, org: string, branchId: string, cpId: string, payout?: { id: string; amount: number; moved_at: string; box: string }) {
+  const cp = await one<any>(c, 'select id, name, type, member_user_id from counterparties where id = $1', [cpId]);
+  const br = await one<any>(c, 'select name from branches where id = $1', [branchId]);
+  const orgName = (await one<any>(c, 'select name from orgs where id = $1', [org]))?.name ?? '';
+  const head = payout ? `💰 Sizga ${som(payout.amount)} berildi\n${dmy(payout.moved_at)} · ${payout.box} · ${br?.name}` : `📊 Hisobot · ${br?.name}`;
+  const sheets: XSheet[] = [];
+  let text = `${orgName}\n${head}\n\n`;
+  if (cp.type === 'doctor' || cp.type === 'assistant') {
+    const s = await staffSummary(c, org, branchId, cp);
+    // Davr: oldingi pul berilgan kundan (bo'lmasa — hisob boshlanishidan) bugungacha.
+    const prev = await one<any>(c, `select (moved_at at time zone 'Asia/Tashkent')::date::text d from money_moves
+                                     where counterparty_id = $1 and kind = 'expense' and branch_id = $2 and ($3::uuid is null or id <> $3)
+                                       and moved_at <= coalesce($4::timestamptz, now()) and moved_at >= $5::date
+                                     order by moved_at desc limit 1`, [cp.id, branchId, payout?.id ?? null, payout?.moved_at ?? null, s.start]);
+    const to = await today(c);
+    // Pul berilganda — oldingi to'lovdan beri; /hisobot da — joriy oy boshidan.
+    const monthStart = `${to.slice(0, 7)}-01`;
+    const from = payout ? prev?.d ?? s.start : monthStart > s.start ? monthStart : s.start;
+    const lines = await staffLines(c, org, branchId, cp, from, to);
+    const isDoc = cp.type === 'doctor';
+    const per = lines.reduce((a, l) => a + (isDoc ? Number(l.share) : Number(l.daily_rate) + Number(l.lunch)), 0);
+    text += `Davr: ${dmyIso(from)} – ${dmyIso(to)}\nShu davrda hisoblangan: ${som(per)}\n\n`
+      + (s.old ? `Eski qoldiq: ${som(s.old)}\n` : '')
+      + `Hisoblangan (${dmyIso(s.start)} dan): ${som(s.accrued)}\nBerilgan: ${som(s.paid)}\nQoldiq qarz: ${som(s.debt)}`;
+    const body: XCell[][] = isDoc
+      ? lines.map((l) => [dmy(l.at), l.who ?? '', l.box, l.kind === 'refund' ? -Number(l.amount) : Number(l.amount), l.base === 'default' ? 'umumiy foiz' : l.works ?? '', Number(l.share)])
+      : lines.map((l) => [dmyIso(String(l.work_date)), Number(l.daily_rate), Number(l.lunch), Number(l.daily_rate) + Number(l.lunch)]);
+    const hdr: XCell[] = isDoc ? ['Sana', 'Bemor', 'To‘lov usuli', 'To‘langan', 'Ish (ulush)', 'Sizga'] : ['Sana', 'Kunlik', 'Obed', 'Jami'];
+    sheets.push({ name: 'Hisoblangan', rows: [[`${cp.name} · ${br?.name} · ${dmyIso(from)} – ${dmyIso(to)}`], [], hdr, ...body, hdr.map((_, i) => (i === 0 ? 'Jami' : i === hdr.length - 1 ? per : ''))], bold: [0, 2, body.length + 3] });
+    sheets.push({ name: 'Balans', rows: [['Ko‘rsatkich', 'Summa'], ['Eski qoldiq', s.old], [`Hisoblangan (${dmyIso(s.start)} dan)`, s.accrued], ['Berilgan', s.paid], ['Qoldiq qarz', s.debt]], bold: [0, 4] });
+  } else if (cp.type === 'technician') {
+    const s = await techSummary(c, branchId, cp.id);
+    const orders = await many<any>(c, `select o.number, o.created_at, p.full_name who, o.work_name, o.tooth, o.tech_amount, coalesce(e.earned, 0) earned
+                                         from lab_orders o join patients p on p.id = o.patient_id left join lab_order_earned e on e.order_id = o.id
+                                        where o.technician_id = $1 and o.branch_id = $2 and o.status <> 'cancelled' order by o.number desc limit 500`, [cp.id, branchId]);
+    text += `Hisoblangan: ${som(s.earned)}\nBerilgan: ${som(s.paid)}\nQoldiq qarz: ${som(s.debt)}`;
+    sheets.push({ name: 'Buyurtmalar', rows: [['№', 'Sana', 'Bemor', 'Ish', 'Tish', 'Texnik narxi', 'Hisoblangan'],
+      ...orders.map((o) => [o.number, dmy(o.created_at), o.who, o.work_name, o.tooth ?? '', Number(o.tech_amount), Number(o.earned)])] });
+    sheets.push({ name: 'Balans', rows: [['Ko‘rsatkich', 'Summa'], ['Hisoblangan', s.earned], ['Berilgan', s.paid], ['Qoldiq qarz', s.debt]], bold: [0, 3] });
+  } else {
+    return { text: `${orgName}\n${head}`, xlsx: null as Uint8Array | null, filename: '' };
+  }
+  return { text, xlsx: buildXlsx(sheets), filename: `${fileSafe(cp.name)}_${await today(c)}.xlsx` };
+}
+
+/** Kontragentga pul berilganda chaqiriladi (fonda; xato kassa amalini to'xtatmaydi). */
+export async function notifyPayout(moveId: string) {
+  if (!enabled()) return;
+  try {
+    const row = await tx(null, async (c) => {
+      const m = await one<any>(c, `select mm.*, cb.name box, k.telegram_chat_id chat from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id
+                                     join counterparties k on k.id = mm.counterparty_id
+                                    where mm.id = $1 and mm.kind = 'expense' and k.telegram_chat_id is not null`, [moveId]);
+      if (!m) return null;
+      const ins = await one(c, `insert into tg_outbox (org_id, move_id, chat_id) values ($1, $2, $3) on conflict (move_id) do nothing returning id`, [m.org_id, m.id, m.chat]);
+      if (!ins) return null;
+      return { m, rep: await buildReport(c, m.org_id, m.branch_id, m.counterparty_id, { id: m.id, amount: Number(m.amount), moved_at: m.moved_at, box: m.box }) };
+    });
+    if (!row) return;
+    try {
+      if (row.rep.xlsx) await sendDocument(row.m.chat, row.rep.filename, row.rep.xlsx, row.rep.text);
+      else await tg('sendMessage', { chat_id: row.m.chat, text: row.rep.text });
+      await pool.query(`update tg_outbox set status = 'sent', sent_at = now() where move_id = $1`, [moveId]);
+    } catch (e) {
+      await pool.query(`update tg_outbox set status = 'error', error = $2 where move_id = $1`, [moveId, String((e as Error).message).slice(0, 500)]);
+      throw e;
+    }
+  } catch (e) {
+    console.error('telegram notify', e);
+  }
+}
+
+export async function telegramRoutes(app: FastifyInstance) {
+  // Ishga tushganda: bot nomini olish va webhookni o'rnatish.
+  if (enabled()) {
+    void (async () => {
+      try {
+        botUsername = (await tg<{ username: string }>('getMe', {})).username;
+        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message'] });
+        app.log.info(`Telegram bot @${botUsername} ulandi`);
+      } catch (e) { app.log.error(e, 'Telegram botni ulab bo‘lmadi'); }
+    })();
+  }
+
+  // Holat (kartadagi tugma uchun).
+  app.get('/api/telegram/status', async (req) => {
+    requireMember(req);
+    return { enabled: enabled(), bot: botUsername };
+  });
+
+  // "Telegramni ulash": bir martalik havola.
+  app.post<{ Params: { id: string } }>('/api/counterparties/:id/telegram', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'cashbox.edit')) throw forbidden();
+    if (!enabled() || !botUsername) throw bad('Telegram bot sozlanmagan (serverda TELEGRAM_BOT_TOKEN yo‘q)');
+    return tx(m.user_id, async (c) => {
+      const k = await one(c, 'select id from counterparties where id = $1 and org_id = $2', [req.params.id, m.org_id]);
+      if (!k) throw notFound();
+      const code = randomBytes(12).toString('base64url');
+      await c.query('delete from tg_link_codes where counterparty_id = $1', [req.params.id]);
+      await c.query('insert into tg_link_codes (code, org_id, counterparty_id, created_by) values ($1, $2, $3, $4)', [code, m.org_id, req.params.id, m.user_id]);
+      return { url: `https://t.me/${botUsername}?start=${code}` };
+    });
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/counterparties/:id/telegram', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'cashbox.edit')) throw forbidden();
+    return tx(m.user_id, async (c) => {
+      await c.query('update counterparties set telegram_chat_id = null, telegram_name = null where id = $1 and org_id = $2', [req.params.id, m.org_id]);
+      return { ok: true };
+    });
+  });
+
+  // Telegram webhook (CSRF tekshiruvidan ozod; Telegram yuboradigan maxfiy sarlavha bilan himoyalangan).
+  app.post('/api/telegram/webhook', async (req) => {
+    if (!enabled()) throw new HttpError(404, 'Topilmadi');
+    if (config.telegramWebhookSecret && req.headers['x-telegram-bot-api-secret-token'] !== config.telegramWebhookSecret) throw forbidden();
+    const msg = z.object({
+      message: z.object({
+        chat: z.object({ id: z.number(), type: z.string() }),
+        from: z.object({ username: z.string().optional(), first_name: z.string().optional() }).optional(),
+        text: z.string().optional(),
+      }).optional(),
+    }).passthrough().safeParse(req.body);
+    const mm = msg.success ? msg.data.message : undefined;
+    if (!mm?.text || mm.chat.type !== 'private') return { ok: true };
+    const chat = mm.chat.id;
+    const text = mm.text.trim();
+    try {
+      if (text.startsWith('/start')) {
+        const code = text.split(/\s+/)[1];
+        if (!code) { await tg('sendMessage', { chat_id: chat, text: 'Assalomu alaykum! Ulanish uchun klinikadan berilgan havolani bosing.\n/hisobot — joriy hisobot' }); return { ok: true }; }
+        const r = await tx(null, async (c) => {
+          const l = await one<any>(c, 'delete from tg_link_codes where code = $1 and expires_at > now() returning org_id, counterparty_id', [code]);
+          if (!l) return null;
+          const name = mm.from?.username ? `@${mm.from.username}` : mm.from?.first_name ?? null;
+          return one<any>(c, 'update counterparties set telegram_chat_id = $2, telegram_name = $3 where id = $1 returning name', [l.counterparty_id, chat, name]);
+        });
+        await tg('sendMessage', { chat_id: chat, text: r ? `✅ Ulandingiz: ${r.name}\nEndi sizga pul berilganda shu yerga hisobot keladi.\n/hisobot — joriy hisobot` : 'Havola eskirgan yoki ishlatilgan. Klinikadan yangisini so‘rang.' });
+      } else if (text.startsWith('/hisobot')) {
+        // Har bir ulangan kontragent va filial bo'yicha hisobot (bo'sh filiallar o'tkazib yuboriladi).
+        const reps = await tx(null, async (c) => {
+          const cps = await many<any>(c, 'select id, org_id from counterparties where telegram_chat_id = $1', [chat]);
+          const out: Awaited<ReturnType<typeof buildReport>>[] = [];
+          for (const k of cps) {
+            for (const b of await many<any>(c, 'select id from branches where org_id = $1 and not archived order by position', [k.org_id])) {
+              const has = await one(c, `select 1 where exists (select 1 from money_moves where counterparty_id = $1 and branch_id = $2)
+                                          or exists (select 1 from lab_orders where technician_id = $1 and branch_id = $2)
+                                          or exists (select 1 from counterparty_invoices where counterparty_id = $1 and branch_id = $2)
+                                          or exists (select 1 from counterparties cc join staff_attendance a on a.user_id = cc.member_user_id where cc.id = $1 and a.branch_id = $2)
+                                          or exists (select 1 from counterparties cc join money_moves p on p.doctor_id = cc.member_user_id where cc.id = $1 and p.branch_id = $2)`, [k.id, b.id]);
+              if (has) out.push(await buildReport(c, k.org_id, b.id, k.id));
+            }
+          }
+          return out;
+        });
+        if (!reps.length) await tg('sendMessage', { chat_id: chat, text: 'Siz hali hech qaysi kontragentga ulanmagansiz yoki hisob yo‘q.' });
+        for (const r of reps) {
+          if (r.xlsx) await sendDocument(chat, r.filename, r.xlsx, r.text);
+          else await tg('sendMessage', { chat_id: chat, text: r.text });
+        }
+      } else {
+        await tg('sendMessage', { chat_id: chat, text: '/hisobot — joriy hisobot' });
+      }
+    } catch (e) { req.log.error(e, 'telegram webhook'); }
+    return { ok: true };
+  });
+}

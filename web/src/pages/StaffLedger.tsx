@@ -7,6 +7,7 @@ import { useAction, useList } from '@/lib/hooks';
 import { dmy, dmyhm, isoDate, money } from '@/lib/format';
 import { downloadXlsx, fileSafe, type XCell } from '@/lib/xlsx';
 import type { Cashbox } from '@/lib/types';
+import { TelegramLink } from '@/components/TelegramLink';
 import { Button, Card, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 export type StaffKind = 'doctor' | 'assistant';
@@ -140,6 +141,7 @@ export function StaffProfile({ id, kind, onBack }: { id: string; kind: StaffKind
             </select>
           </label>
         )}
+        <TelegramLink cpId={id} />
         <Button size="sm" onClick={exportXls}><Download size={14} /> Excel</Button>
         <button type="button" onClick={onBack} aria-label="Ro‘yxatga qaytish" className="grid h-9 w-9 place-items-center rounded border border-line text-sub"><X size={16} /></button>
       </div>

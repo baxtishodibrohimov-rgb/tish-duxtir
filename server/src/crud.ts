@@ -6,6 +6,7 @@ import { tx, one, many, type Db } from './db.js';
 import { requireMember } from './auth.js';
 import { can, type MemberCtx, type Perm } from './perms.js';
 import { bad, forbidden, notFound } from './errors.js';
+import { notifyPayout } from './routes/telegram.js';
 
 interface Resource {
   table: string;
@@ -276,7 +277,7 @@ export async function registerCrud(app: FastifyInstance) {
     if (!res.write) throw forbidden();
     const rows = Array.isArray(req.body) ? req.body : [req.body ?? {}];
     if (rows.length > 500) throw bad('Juda ko‘p yozuv');
-    return tx(m.user_id, async (c) => {
+    const result = await tx(m.user_id, async (c) => {
       const out = [];
       for (const body of rows) {
         const row = pick(res, body);
@@ -298,6 +299,11 @@ export async function registerCrud(app: FastifyInstance) {
       }
       return Array.isArray(req.body) ? out : out[0];
     });
+    // Kontragentga pul berilsa — Telegram hisobot (fonda, javobni kutmaydi).
+    if (res.table === 'money_moves') {
+      for (const r of (Array.isArray(result) ? result : [result]) as any[]) if (r?.kind === 'expense' && r.counterparty_id) void notifyPayout(r.id);
+    }
+    return result;
   });
 
   app.patch<{ Params: { name: string; id: string }; Body: Record<string, unknown> }>('/api/r/:name/:id', async (req) => {

@@ -27,6 +27,7 @@ services:
       FILES_DIR: /data/files
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-https://tishduxtir.com}
     volumes:
       - files:/data/files
 

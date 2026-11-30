@@ -6,6 +6,7 @@ import { tx, one, many } from '../db.js';
 import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { forbidden, notFound } from '../errors.js';
+import { accruals } from '../ledger.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -124,19 +125,6 @@ export async function payrollRoutes(app: FastifyInstance) {
   // Hisoblangan (payroll_start dan): shifokorga — to'lovlardagi ulush, hamshiraga — kunlik + obed. Undan oldingi qo'lda
   // kiritilgan hisoblar va to'lovlar — "eski qoldiq". Hammasi joriy filial bo'yicha.
   const KIND = z.enum(['doctor', 'assistant']);
-  const accruals = async (c: any, org: string, branch: string, kind: 'doctor' | 'assistant', from: string, to: string) => {
-    const map = new Map<string, number>();
-    if (from > to) return map;
-    const rows = kind === 'doctor'
-      ? await many<any>(c, `select coalesce(mm.doctor_id, a.doctor_id) uid, sum(s.o_share)::bigint v
-                              from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
-                              left join acts a on a.id = mm.act_id group by 1`, [org, branch, from, to])
-      : await many<any>(c, `select user_id uid, sum(daily_rate + lunch)::bigint v from staff_attendance
-                             where org_id = $1 and branch_id = $2 and work_date between $3 and $4 group by 1`, [org, branch, from, to]);
-    for (const r of rows) if (r.uid) map.set(r.uid, Number(r.v));
-    return map;
-  };
-
   app.get<{ Querystring: Record<string, string> }>('/api/staff-ledger', async (req) => {
     const m = requireMember(req);
     const q = z.object({ branch_id: z.string().uuid(), kind: KIND }).parse(req.query);

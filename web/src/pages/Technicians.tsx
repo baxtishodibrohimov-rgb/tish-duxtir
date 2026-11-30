@@ -9,6 +9,7 @@ import { downloadXlsx, fileSafe } from '@/lib/xlsx';
 import { LAB_STATUS, type LabOrder, type TechRow } from '@/lib/lab';
 import type { Cashbox } from '@/lib/types';
 import { CounterpartyForm } from '@/components/CounterpartyForm';
+import { TelegramLink } from '@/components/TelegramLink';
 import { Button, Card, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 /** Texnikka yozilgan pul (bemor to'lagan sari) − texnikka to'langan = qarz. */
@@ -100,6 +101,7 @@ export function TechProfile({ id, onBack }: { id: string; onBack: () => void }) 
         <span className="grid h-12 w-12 place-items-center rounded-full bg-[#f3e8ff] text-[#7c3aed]"><UserRound size={26} /></span>
         <div className="flex flex-col"><h2 className="m-0 text-xl font-semibold">{t.name}</h2><span className="text-sm text-sub">Texnik{t.phone && ` · ${t.phone}`} · {branch.name} bo‘yicha</span></div>
         <span className="flex-1" />
+        <TelegramLink cpId={id} />
         <Button size="sm" onClick={() => downloadXlsx(`${fileSafe(t.name)}.xlsx`, [
           { name: 'Buyurtmalar', bold: [0, 2, live.length + 3], rows: [[`${t.name} — buyurtmalar`], [], ['№', 'Sana', 'Bemor', 'Ish', 'Tish', 'Holat', 'Texnik narxi', 'Bemor to‘lagan %', 'Hisoblangan'],
             ...live.map((o) => [o.number, dmy(o.created_at), o.patient_name, o.work_name, o.tooth ?? '', LAB_STATUS[o.status].label, o.tech_amount, pct(o), o.earned]), ['Jami', '', '', '', '', '', planned, '', earned]] },
