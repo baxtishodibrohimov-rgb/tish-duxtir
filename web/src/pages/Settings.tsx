@@ -2,14 +2,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
 import { CAT_ICONS, CatIconSvg } from '@/components/WorksWizard';
 import { WorkMaterials } from '@/components/WorkMaterials';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useOrg, ROLE_LABEL, ALL_PERMS, roleDefault } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
 import { dmy, hm, initials, isoDate, money, phoneFmt } from '@/lib/format';
 import { useQueryParam, useTitle } from '@/lib/router';
 import type { Brand, Branch, CalcCard, CatIcon, WorkMatGroup, Member, PatientStatus, Perm, PriceCategory, PriceItem, Product, Role, Room } from '@/lib/types';
-import { Badge, Button, Card, Confirm, Empty, Field, Input, Modal, Select, Switch, Toggle, cx } from '@/components/ui';
+import { Badge, Button, Card, Confirm, Empty, Field, Input, Modal, PageLoader, Select, Switch, Toggle, cx } from '@/components/ui';
 
 type Tab = 'profile' | 'clinic' | 'staff' | 'schedule' | 'price' | 'works' | 'salary' | 'statuses' | 'dicts';
 
@@ -207,24 +207,57 @@ function ScheduleTab() {
 }
 
 // ---------------- Maosh ----------------
+interface PayStaff { id: string; user_id: string; full_name: string; role: Member['role']; color: string; daily_rate: number; is_active: boolean }
+interface PaySettings { doctor_share_percent: number; clinic_fund_percent: number; nurse_lunch: number; staff: PayStaff[] }
 function Salary() {
-  const { org, refresh } = useOrg();
-  const [pct, setPct] = useState(String(org.doctor_share_percent ?? 30));
-  const save = useAction(() => http.patch('/api/org', { doctor_share_percent: Math.min(100, Math.max(0, Number(pct) || 0)) }), { success: 'Saqlandi', onDone: () => { void refresh(); } });
+  const { refresh } = useOrg();
+  const q = useQuery({ queryKey: ['payroll', 'settings'], queryFn: () => http.get<PaySettings>('/api/payroll/settings') });
+  if (!q.data) return <PageLoader />;
+  return <SalaryForm s={q.data} onSaved={() => { void q.refetch(); void refresh(); }} />;
+}
+function SalaryForm({ s, onSaved }: { s: PaySettings; onSaved: () => void }) {
+  const [pct, setPct] = useState(String(s.doctor_share_percent ?? 30));
+  const [fund, setFund] = useState(String(s.clinic_fund_percent ?? 20));
+  const [lunch, setLunch] = useState(String(s.nurse_lunch ?? 0));
+  const [rates, setRates] = useState<Record<string, string>>(() => Object.fromEntries(s.staff.map((x) => [x.id, x.daily_rate ? String(x.daily_rate) : ''])));
+  const [all, setAll] = useState(false);
+  const n = (v: string, max?: number) => { const x = Math.max(0, Number(v) || 0); return max ? Math.min(max, x) : Math.round(x); };
+  const save = useAction(async () => {
+    await http.patch('/api/org', { doctor_share_percent: n(pct, 100) });
+    await http.patch('/api/payroll/settings', { clinic_fund_percent: n(fund, 100), nurse_lunch: n(lunch),
+      rates: s.staff.map((x) => ({ member_id: x.id, daily_rate: n(rates[x.id] ?? '') })) });
+  }, { success: 'Saqlandi', onDone: onSaved });
+  const staff = s.staff.filter((x) => x.is_active && (all || x.role === 'assistant' || x.daily_rate > 0));
   return (
-    <div className="flex flex-col gap-4">
-      <Group title="Xodimlar maoshi">
-        <Item label="Umumiy shifokor ulushi, %" hint="Praysda alohida ulush yozilmagan ishlar uchun. Har bir ishga alohida ulush: Sozlamalar → Prays">
-          <span className="flex items-center gap-2">
-            <input type="number" min={0} max={100} aria-label="Shifokor ulushi" className={cx(SIN, '!w-24 text-right')} value={pct} onChange={(e) => setPct(e.target.value)} />
-            <Button size="sm" variant="primary" loading={save.isPending} onClick={() => save.mutate(undefined)}>Saqlash</Button>
-          </span>
+    <div className="flex max-w-[860px] flex-col gap-4">
+      <Group title="Pul taqsimoti">
+        <Item label="Umumiy shifokor ulushi, %" hint="Praysda alohida ulush yozilmagan ishlar va ishga to‘g‘ri kelmagan to‘lovlar uchun. Har bir ishga alohida: Sozlamalar → Prays">
+          <input type="number" min={0} max={100} aria-label="Umumiy shifokor ulushi" className={cx(SIN, '!w-24 text-right')} value={pct} onChange={(e) => setPct(e.target.value)} />
         </Item>
-        <div className="py-3 text-sm text-sub">
-          Shifokorga ulush bemor to‘lagan sari yoziladi: to‘liq to‘lasa — to‘liq, yarmini to‘lasa — yarmi. Natija Kassa → «shifokorlar qancha topdi» qismida.
-          Xodimga berilgan pulni Kassa → «Xarajat» orqali kiritish mumkin.
+        <Item label="Klinika fondi, %" hint="Kassaga tushgan umumiy summadan — kommunal, soliq va boshqa xarajatlar uchun">
+          <input type="number" min={0} max={100} aria-label="Klinika fondi" className={cx(SIN, '!w-24 text-right')} value={fund} onChange={(e) => setFund(e.target.value)} />
+        </Item>
+        <Item label="Hamshiralar obedi, so‘m" hint="Hammaga bir xil — ishlagan har bir kun uchun kunlik summaga qo‘shiladi">
+          <input type="number" min={0} aria-label="Obed" className={cx(SIN, '!w-36 text-right')} value={lunch} onChange={(e) => setLunch(e.target.value)} />
+        </Item>
+      </Group>
+      <Group title="Kunlik summa (hamshiralar)">
+        <div className="flex flex-col py-2">
+          <span className="pb-2 text-sm text-sub">Kassa → «pul taqsimoti» ostida shu kuni ishlaganlar belgilanadi — har biriga kunlik summa va obed yoziladi.</span>
+          {staff.map((x) => (
+            <label key={x.id} className="flex items-center gap-3 border-t border-line py-2 text-sm">
+              <span className="h-2.5 w-2.5 flex-none rounded-full" style={{ background: x.color }} />
+              <span className="flex-1">{x.full_name} <span className="text-xs text-sub">· {ROLE_LABEL[x.role]}</span></span>
+              <input type="number" min={0} placeholder="0" aria-label={`${x.full_name}: kunlik summa`} className={cx(SIN, '!w-36 text-right')}
+                value={rates[x.id] ?? ''} onChange={(e) => setRates({ ...rates, [x.id]: e.target.value })} />
+              <span className="w-10 text-sub">so‘m</span>
+            </label>
+          ))}
+          {staff.length === 0 && <span className="py-2 text-sm text-sub">Assistent (hamshira) yo‘q.</span>}
+          <label className="flex items-center gap-1.5 border-t border-line pt-2 text-xs text-sub"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Boshqa xodimlarni ham ko‘rsatish</label>
         </div>
       </Group>
+      <Button variant="primary" className="self-start" loading={save.isPending} onClick={() => save.mutate(undefined)}>Saqlash</Button>
     </div>
   );
 }

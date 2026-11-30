@@ -43,5 +43,33 @@ insert into acts (id, org_id, branch_id, patient_id, act_date, status, created_a
   ('ae100000-0000-0000-0000-000000000002', '1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000002', '2026-05-06', 'draft', '2026-05-06 11:00+05');
 insert into act_items (act_id, price_item_id, name, qty, price) values ('ae100000-0000-0000-0000-000000000002', '1f100000-0000-0000-0000-000000000001', 'Kanal', 1, 350000);
 update acts set status = 'closed' where id = 'ae100000-0000-0000-0000-000000000002';
-do $$ begin assert pg_temp.share('2026-05-06') = 105000, format('avans 30%% = 105 000, %s', pg_temp.share('2026-05-06')); end $$;
-\echo OK: avans — umumiy foiz, ish keyin qo‘shilsa ikki marta hisoblanmaydi
+do $$ begin assert pg_temp.share('2026-05-06') = 120000, format('shu kuni yozilgan ish — prays 120 000, %s', pg_temp.share('2026-05-06')); end $$;
+\echo OK: to‘lov ishdan oldin kiritilsa ham, shu kungi ishga bog‘lanadi
+-- Oldingi kundagi avans: umumiy foiz, keyin ish yozilsa ikki marta hisoblanmaydi.
+insert into patients (id, org_id, card_number, last_name, first_name) values ('9e100000-0000-0000-0000-000000000003', '1e100000-0000-0000-0000-000000000001', '3', 'Oldin', 'Tolagan');
+select pg_temp.pay('9e100000-0000-0000-0000-000000000003', 'income', 350000, '2026-05-07 09:00+05');
+insert into acts (id, org_id, branch_id, patient_id, act_date, status, created_at) values
+  ('ae100000-0000-0000-0000-000000000003', '1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000003', '2026-05-08', 'draft', '2026-05-08 11:00+05');
+insert into act_items (act_id, price_item_id, name, qty, price) values ('ae100000-0000-0000-0000-000000000003', '1f100000-0000-0000-0000-000000000001', 'Kanal', 1, 350000);
+update acts set status = 'closed' where id = 'ae100000-0000-0000-0000-000000000003';
+do $$ begin
+  assert pg_temp.share('2026-05-07') = 105000, format('oldingi kun avansi 30%%, %s', pg_temp.share('2026-05-07'));
+  assert pg_temp.share('2026-05-08') = 0, 'keyingi kun — qayta hisoblanmaydi';
+end $$;
+\echo OK: oldingi kun avansi — umumiy foiz, ikki marta hisoblanmaydi
+-- Texnik ulushi: ish 1 000 000, texnikka 400 000; bemor 500 000 to'ladi → 200 000.
+insert into counterparties (id, org_id, type, name) values ('3e100000-0000-0000-0000-000000000001', '1e100000-0000-0000-0000-000000000001', 'technician', 'Akmal');
+insert into patients (id, org_id, card_number, last_name, first_name) values ('9e100000-0000-0000-0000-000000000004', '1e100000-0000-0000-0000-000000000001', '4', 'Toj', 'Bemor');
+insert into acts (id, org_id, branch_id, patient_id, act_date, status, created_at) values
+  ('ae100000-0000-0000-0000-000000000004', '1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000004', '2026-05-10', 'draft', '2026-05-10 10:00+05');
+insert into act_items (act_id, price_item_id, name, qty, price) values ('ae100000-0000-0000-0000-000000000004', '1f100000-0000-0000-0000-000000000001', 'Toj', 1, 1000000);
+insert into lab_orders (org_id, branch_id, patient_id, act_id, work_name, technician_id, responsible_id, impression, due_date, tech_amount)
+  values ('1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000004', 'ae100000-0000-0000-0000-000000000004',
+          'Toj', '3e100000-0000-0000-0000-000000000001', app_uid(), 'scan', '2026-05-20', 400000);
+update acts set status = 'closed' where id = 'ae100000-0000-0000-0000-000000000004';
+select pg_temp.pay('9e100000-0000-0000-0000-000000000004', 'income', 500000, '2026-05-10 12:00+05');
+do $$ declare t jsonb; begin
+  select o_tech into t from payment_shares('1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '2026-05-10', '2026-05-10');
+  assert (t ->> '3e100000-0000-0000-0000-000000000001')::bigint = 200000, format('texnik 200 000, %s', t);
+end $$;
+\echo OK: texnik ulushi to‘lovga proporsional

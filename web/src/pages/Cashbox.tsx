@@ -12,6 +12,7 @@ import { CounterpartyForm, CpTypesModal, useCpTypes } from '@/components/Counter
 import { PatientPicker } from '@/components/PatientPicker';
 import { Button, Card, Empty, Field, Input, Modal, PageLoader, PillTabs, Select, TD, TH, cx } from '@/components/ui';
 import { TechList, TechProfile } from './Technicians';
+import { Distribution } from './Distribution';
 import type { TechRow } from '@/lib/lab';
 
 type Sub = 'boxes' | 'ops' | 'parties' | 'expenses';
@@ -318,6 +319,7 @@ function Boxes({ period }: { period: Period }) {
       {boxOpen && d.cashboxes.some((b) => b.cashbox_id === boxOpen) && (
         <BoxDetail box={d.cashboxes.find((b) => b.cashbox_id === boxOpen)!} from={from} to={to} lbl={lbl} oneDay={oneDay} onClose={() => setBoxOpen(null)} />
       )}
+      <Distribution from={from} to={to} label={lbl} />
       <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_1px_2px_rgba(7,18,30,.04),0_2px_8px_rgba(7,18,30,.04)]">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3.5">
           <Stethoscope size={18} className="text-primary" />
