@@ -15,10 +15,10 @@ import { staffSummary, staffLines, techSummary, today } from '../ledger.js';
 import { buildXlsx, fileSafe, type XCell, type XSheet } from '../xlsx.js';
 
 let botUsername: string | null = null;
-const API = () => `${config.telegramApi}/bot${config.telegramToken}`;
-const enabled = () => !!config.telegramToken;
+export const API = () => `${config.telegramApi}/bot${config.telegramToken}`;
+export const enabled = () => !!config.telegramToken;
 
-async function tg<T = any>(method: string, body: Record<string, unknown>): Promise<T> {
+export async function tg<T = any>(method: string, body: Record<string, unknown>): Promise<T> {
   const r = await fetch(`${API()}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const j: any = await r.json().catch(() => ({}));
   if (!j.ok) throw new Error(`Telegram ${method}: ${j.description ?? r.status}`);
@@ -118,7 +118,7 @@ export async function telegramRoutes(app: FastifyInstance) {
     void (async () => {
       try {
         botUsername = (await tg<{ username: string }>('getMe', {})).username;
-        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message'] });
+        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message', 'channel_post'] });
         app.log.info(`Telegram bot @${botUsername} ulandi`);
       } catch (e) { app.log.error(e, 'Telegram botni ulab bo‘lmadi'); }
     })();
@@ -165,6 +165,17 @@ export async function telegramRoutes(app: FastifyInstance) {
         text: z.string().optional(),
       }).optional(),
     }).passthrough().safeParse(req.body);
+    // Yopiq kanalni arxiv sifatida ulash: kanalga "/arxiv <kod>" yoziladi (bot kanalda administrator bo'lishi kerak).
+    const cpost = (req.body as any)?.channel_post;
+    if (cpost?.chat?.id && typeof cpost.text === 'string' && cpost.text.trim().startsWith('/arxiv')) {
+      const code = cpost.text.trim().split(/\s+/)[1] ?? '';
+      try {
+        const org = code ? await one<any>(pool, `update orgs set telegram_archive_chat_id = $2, archive_link_code = null where archive_link_code = $1 returning name`, [code, cpost.chat.id]) : null;
+        await tg('sendMessage', { chat_id: cpost.chat.id, text: org ? `✅ Bu kanal «${org.name}» rasmlar arxivi sifatida ulandi. Har kecha kunlik rasmlar shu yerga yuboriladi.` : 'Kod noto‘g‘ri. Dasturda Sozlamalar → Klinika → Rasmlar arxivi bo‘limidan yangi kod oling.' });
+        if (org) await tg('deleteMessage', { chat_id: cpost.chat.id, message_id: cpost.message_id }).catch(() => {});
+      } catch (e) { req.log.error(e, 'arxiv kanali'); }
+      return { ok: true };
+    }
     const mm = msg.success ? msg.data.message : undefined;
     if (!mm?.text || mm.chat.type !== 'private') return { ok: true };
     const chat = mm.chat.id;

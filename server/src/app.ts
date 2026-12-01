@@ -18,6 +18,8 @@ import { historyRoutes } from './routes/history.js';
 import { labRoutes } from './routes/lab.js';
 import { payrollRoutes } from './routes/payroll.js';
 import { telegramRoutes } from './routes/telegram.js';
+import { archiveRoutes } from './routes/archive.js';
+import { startArchiveScheduler } from './archive.js';
 import { HttpError, pgMessage } from './errors.js';
 import { pool } from './db.js';
 
@@ -79,6 +81,8 @@ export async function buildApp() {
   await labRoutes(app);
   await payrollRoutes(app);
   await telegramRoutes(app);
+  await archiveRoutes(app);
+  startArchiveScheduler(app.log);
 
   return app;
 }

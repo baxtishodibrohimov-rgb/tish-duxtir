@@ -8,6 +8,8 @@ import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { config } from '../config.js';
 import { bad, forbidden, notFound } from '../errors.js';
+import { Readable } from 'node:stream';
+import { makeThumb, fetchFromTelegram } from '../archive.js';
 
 const ALLOWED = /^(image\/(jpeg|png|webp|gif|heic)|audio\/(webm|ogg|mpeg|mp4|wav|x-m4a)|application\/pdf|application\/dicom)$/;
 
@@ -44,9 +46,11 @@ export async function fileRoutes(app: FastifyInstance) {
           const k = await one(c, 'select 1 from record_comments where id = $1 and record_id = $2', [commentId, recordId]);
           if (!k) throw bad('Izoh topilmadi');
         }
-        return one(c, `insert into record_files (org_id, record_id, comment_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by)
-                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning *`,
-          [m.org_id, recordId, commentId, p.id, kind, rel, part.filename?.slice(0, 200) ?? null, part.mimetype, size, m.user_id]);
+        // Kichik nusxa — ro'yxatlarda ko'rsatish uchun (asl fayl keyinchalik Telegram arxivga ketadi).
+        const thumb = await makeThumb(rel, part.mimetype);
+        return one(c, `insert into record_files (org_id, record_id, comment_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, thumb_path)
+                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *`,
+          [m.org_id, recordId, commentId, p.id, kind, rel, part.filename?.slice(0, 200) ?? null, part.mimetype, size, m.user_id, thumb]);
       });
     } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
   });
@@ -95,26 +99,46 @@ export async function fileRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 
-  app.get<{ Params: { id: string } }>('/api/files/:id', async (req, reply) => {
+  // ?thumb=1 — kichik nusxa (bo'lmasa asl fayl); ?download=1 — yuklab olish.
+  // Asl fayl serverda bo'lmasa (arxivga ketgan) — Telegramdan olib beriladi.
+  app.get<{ Params: { id: string }; Querystring: { thumb?: string; download?: string } }>('/api/files/:id', async (req, reply) => {
     const m = requireMember(req);
     if (!can(m, 'patients.view')) throw forbidden();
     const f = await one<any>(pool, 'select * from record_files where id = $1 and org_id = $2', [req.params.id, m.org_id]);
     if (!f) throw notFound();
-    const abs = path.join(config.filesDir, f.storage_path);
-    if (!abs.startsWith(config.filesDir + path.sep) || !fs.existsSync(abs)) throw notFound('Fayl serverda topilmadi');
-    reply.header('content-type', f.mime || 'application/octet-stream');
-    reply.header('cache-control', 'private, max-age=3600');
+    const safe = (rel: string | null) => { if (!rel) return null; const a = path.join(config.filesDir, rel); return a.startsWith(config.filesDir + path.sep) && fs.existsSync(a) ? a : null; };
     reply.header('x-content-type-options', 'nosniff');
-    reply.header('content-disposition', `inline; filename*=UTF-8''${encodeURIComponent(f.name || 'fayl')}`);
-    return reply.send(fs.createReadStream(abs));
+    reply.header('content-disposition', `${req.query.download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name || 'fayl')}`);
+    const th = req.query.thumb ? safe(f.thumb_path) : null;
+    if (th) {
+      reply.header('content-type', 'image/webp');
+      reply.header('cache-control', 'private, max-age=604800');
+      return reply.send(fs.createReadStream(th));
+    }
+    reply.header('content-type', f.mime || 'application/octet-stream');
+    const abs = safe(f.storage_path);
+    if (abs) {
+      reply.header('cache-control', 'private, max-age=3600');
+      return reply.send(fs.createReadStream(abs));
+    }
+    if (!f.tg_file_id) throw notFound('Fayl serverda topilmadi');
+    try {
+      const r = await fetchFromTelegram(f.tg_file_id);
+      reply.header('cache-control', 'private, max-age=86400');
+      return reply.send(Readable.fromWeb(r.body as any));
+    } catch (e) {
+      req.log.error(e, 'Telegramdan fayl');
+      throw notFound('Faylni Telegram arxivdan olib bo‘lmadi');
+    }
   });
 
   app.delete<{ Params: { id: string } }>('/api/files/:id', async (req) => {
     const m = requireMember(req);
     if (!can(m, 'patients.edit')) throw forbidden();
-    const f = await tx(m.user_id, (c) => one<any>(c, 'delete from record_files where id = $1 and org_id = $2 returning storage_path', [req.params.id, m.org_id]));
+    const f = await tx(m.user_id, (c) => one<any>(c, 'delete from record_files where id = $1 and org_id = $2 returning storage_path, thumb_path', [req.params.id, m.org_id]));
     if (!f) throw notFound();
     fs.rmSync(path.join(config.filesDir, f.storage_path), { force: true });
+    if (f.thumb_path) fs.rmSync(path.join(config.filesDir, f.thumb_path), { force: true });
     return { ok: true };
   });
 }

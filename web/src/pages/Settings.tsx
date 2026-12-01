@@ -3,6 +3,7 @@ import { Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Bui
 import { CAT_ICONS, CatIconSvg } from '@/components/WorksWizard';
 import { WorkMaterials } from '@/components/WorkMaterials';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { toast } from 'sonner';
 import { useOrg, ROLE_LABEL, ALL_PERMS, roleDefault } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
@@ -124,8 +125,59 @@ function Clinic() {
           <Toggle on={org.allow_negative_stock} label="Qoldiq yetmasa ham material chiqarish" onChange={(v) => upd.mutate({ allow_negative_stock: v })} />
         </Item>
       </Group>
+      <PhotoArchive />
       <Branches />
     </div>
+  );
+}
+
+// Rasmlar arxivi: har kecha fayllar yopiq Telegram kanalga, serverda kichik nusxa qoladi.
+interface ArchStatus { bot: boolean; linked: boolean; code: string | null; keep_days: number; last_run: string | null; pending: number; pending_bytes: number; archived: number; deleted: number; freed_bytes: number; local_bytes: number; errors: number }
+const mb = (b: number) => `${(Number(b) / 1024 / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} MB`;
+function PhotoArchive() {
+  const q = useQuery({ queryKey: ['archive', 'status'], queryFn: () => http.get<ArchStatus>('/api/archive/status') });
+  const [keep, setKeep] = useState<string | null>(null);
+  const link = useAction(() => http.post('/api/archive/link'), { onDone: () => { void q.refetch(); } });
+  const unlink = useAction(() => http.del('/api/archive/link'), { success: 'Kanal uzildi', onDone: () => { void q.refetch(); } });
+  const saveKeep = useAction(() => http.patch('/api/archive/settings', { keep_days: Math.max(0, Math.min(365, Math.round(Number(keep) || 0))) }), { success: 'Saqlandi', onDone: () => { setKeep(null); void q.refetch(); } });
+  const run = useAction(() => http.post<{ sent: number; deleted: number }>('/api/archive/run'), { onDone: (r) => { toast.success(`Kanalga yuborildi: ${r.sent} ta · serverdan o‘chirildi: ${r.deleted} ta`); void q.refetch(); } });
+  const s = q.data;
+  if (!s) return null;
+  return (
+    <Group title="Rasmlar arxivi (Telegram)">
+      {!s.bot ? <div className="py-3 text-sm text-sub">Telegram bot sozlanmagan — serverdagi .env faylga TELEGRAM_BOT_TOKEN qo‘shing.</div> : <>
+        <Item label="Arxiv kanali" hint="Har kecha 00:00 dan keyin oldingi kunlarning rasmlari shu yopiq kanalga yuboriladi">
+          {s.linked
+            ? <span className="flex items-center gap-2 text-sm"><b className="text-ok">✓ Ulangan</b><Button size="sm" onClick={() => { if (confirm('Kanal uzilsinmi? Arxivdagi rasmlar kanalda qoladi, lekin yangilari yuborilmaydi.')) unlink.mutate(undefined); }}>Uzish</Button></span>
+            : <Button size="sm" variant="primary" loading={link.isPending} onClick={() => link.mutate(undefined)}>Kanalni ulash</Button>}
+        </Item>
+        {!s.linked && s.code && (
+          <div className="flex flex-col gap-1.5 border-t border-line py-3 text-sm">
+            <b>Kanalni ulash tartibi:</b>
+            <span>1. Telegramda <b>yopiq (private) kanal</b> yarating, masalan «Tish Duxtir arxiv».</span>
+            <span>2. Kanal sozlamalari → Administratorlar → botingizni qo‘shing (xabar yuborish huquqi bilan).</span>
+            <span>3. Kanalga quyidagi xabarni yozing: <code className="rounded bg-muted px-1.5 py-0.5 text-[13px]">/arxiv {s.code}</code></span>
+            <span>4. Bot «✅ ulandi» deb javob beradi — shu sahifani yangilang.</span>
+            <Button size="sm" className="self-start" onClick={() => void q.refetch()}>Yangilash</Button>
+          </div>
+        )}
+        <Item label="Asl faylni serverda saqlash, kun" hint="Kanalga yuborilgandan keyin shuncha kun o‘tib asl fayl serverdan o‘chiriladi (kichik nusxa qoladi, asl fayl kerak bo‘lsa Telegramdan olinadi)">
+          <span className="flex items-center gap-2">
+            <input type="number" min={0} max={365} aria-label="Saqlash kunlari" className={cx(SIN, '!w-20 text-right')} value={keep ?? String(s.keep_days)} onChange={(e) => setKeep(e.target.value)} />
+            {keep !== null && keep !== String(s.keep_days) && <Button size="sm" variant="primary" loading={saveKeep.isPending} onClick={() => saveKeep.mutate(undefined)}>Saqlash</Button>}
+          </span>
+        </Item>
+        <div className="grid grid-cols-2 gap-x-6 gap-y-1 border-t border-line py-3 text-sm sm:grid-cols-4">
+          <span className="text-sub">Yuborilishi kutilmoqda</span><b>{s.pending} ta · {mb(s.pending_bytes)}</b>
+          <span className="text-sub">Kanalda</span><b>{s.archived} ta</b>
+          <span className="text-sub">Serverda band</span><b>{mb(s.local_bytes)}</b>
+          <span className="text-sub">Bo‘shatilgan joy</span><b className="text-ok">{mb(s.freed_bytes)}</b>
+          <span className="text-sub">Oxirgi tungi yuborish</span><b>{s.last_run ? dmy(s.last_run) : '—'}</b>
+          {s.errors > 0 && <><span className="text-sub">Yuborilmagan (xato)</span><b className="text-bad">{s.errors} ta</b></>}
+        </div>
+        {s.linked && <div className="border-t border-line py-3"><Button size="sm" loading={run.isPending} onClick={() => run.mutate(undefined)}>Hozir yuborish</Button> <span className="ml-2 text-xs text-sub">bugungi rasmlar ham yuboriladi</span></div>}
+      </>}
+    </Group>
   );
 }
 

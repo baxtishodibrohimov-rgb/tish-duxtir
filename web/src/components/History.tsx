@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, ChevronLeft, ChevronRight, FolderPlus, Pencil, Plus, Search, SendHorizontal, Smile, Trash2, X } from 'lucide-react';
+import { Camera, ChevronLeft, Download, ChevronRight, FolderPlus, Pencil, Plus, Search, SendHorizontal, Smile, Trash2, X } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -326,7 +326,7 @@ function Photos({ files, onOpen }: { files: HFile[]; onOpen: (i: number) => void
     <div className="flex flex-wrap gap-1">
       {files.map((f, i) => f.kind === 'image' || f.kind === 'xray' ? (
         <button key={f.id} type="button" onClick={() => onOpen(i)} aria-label={`Rasm ${i + 1}`} className="relative h-[84px] w-[118px] overflow-hidden bg-muted sm:w-[146px]">
-          <img src={`/api/files/${f.id}`} alt="" loading="lazy" className="h-full w-full object-cover" />
+          <img src={`/api/files/${f.id}?thumb=1`} alt="" loading="lazy" className="h-full w-full object-cover" />
           <span className="absolute top-0.5 right-1.5 text-[13px] font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.6)]">{i + 1}</span>
         </button>
       ) : (
@@ -348,11 +348,13 @@ function Lightbox({ files, start, onClose }: { files: HFile[]; start: number; on
     <div role="dialog" aria-modal="true" aria-label="Rasm" className="fixed inset-0 z-[3000] flex flex-col bg-[rgba(7,12,20,.92)]" onClick={onClose}>
       <div className="flex items-center justify-between px-4 py-3 text-sm text-white/80">
         <span>{i + 1} / {imgs.length}</span>
+        <span className="flex-1" />
+        <a href={`/api/files/${imgs[i]!.id}?download=1`} onClick={(e) => e.stopPropagation()} className="mr-2 inline-flex h-9 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-sm !text-white no-underline hover:bg-white/20"><Download size={16} /> Yuklab olish</a>
         <button type="button" onClick={onClose} aria-label="Yopish" className="grid h-10 w-10 place-items-center rounded-full text-white hover:bg-white/10"><X size={22} /></button>
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-6" onClick={(e) => e.stopPropagation()}>
         {imgs.length > 1 && <button type="button" onClick={() => setI((i - 1 + imgs.length) % imgs.length)} aria-label="Oldingi" className="absolute left-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronLeft size={26} /></button>}
-        <img src={`/api/files/${imgs[i]!.id}`} alt="" className="max-h-full max-w-full object-contain" />
+        <img key={imgs[i]!.id} src={`/api/files/${imgs[i]!.id}`} alt="" className="max-h-full max-w-full object-contain" style={{ background: `center / contain no-repeat url(/api/files/${imgs[i]!.id}?thumb=1)` }} />
         {imgs.length > 1 && <button type="button" onClick={() => setI((i + 1) % imgs.length)} aria-label="Keyingi" className="absolute right-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronRight size={26} /></button>}
       </div>
     </div>
