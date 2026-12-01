@@ -9,7 +9,7 @@ import { can } from '../perms.js';
 import { config } from '../config.js';
 import { bad, forbidden, notFound } from '../errors.js';
 import { Readable } from 'node:stream';
-import { makeThumb, fetchFromTelegram } from '../archive.js';
+import { fetchFromTelegram } from '../archive.js';
 
 const ALLOWED = /^(image\/(jpeg|png|webp|gif|heic)|audio\/(webm|ogg|mpeg|mp4|wav|x-m4a)|application\/pdf|application\/dicom)$/;
 
@@ -46,8 +46,7 @@ export async function fileRoutes(app: FastifyInstance) {
           const k = await one(c, 'select 1 from record_comments where id = $1 and record_id = $2', [commentId, recordId]);
           if (!k) throw bad('Izoh topilmadi');
         }
-        // Kichik nusxa — ro'yxatlarda ko'rsatish uchun (asl fayl keyinchalik Telegram arxivga ketadi).
-        const thumb = await makeThumb(rel, part.mimetype);
+        const thumb = null;   // kichik nusxa saqlanmaydi — arxivdagi rasm o'rnida "Rasm" kartochkasi ko'rsatiladi
         return one(c, `insert into record_files (org_id, record_id, comment_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, thumb_path)
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *`,
           [m.org_id, recordId, commentId, p.id, kind, rel, part.filename?.slice(0, 200) ?? null, part.mimetype, size, m.user_id, thumb]);

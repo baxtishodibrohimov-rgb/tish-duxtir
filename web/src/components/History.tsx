@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, ChevronLeft, Download, ChevronRight, FolderPlus, Pencil, Plus, Search, SendHorizontal, Smile, Trash2, X } from 'lucide-react';
+import { Camera, ChevronLeft, Download, Image as ImageIcon, ChevronRight, FolderPlus, Pencil, Plus, Search, SendHorizontal, Smile, Trash2, X } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -9,7 +9,7 @@ import type { Patient } from '@/lib/types';
 import { CatIconSvg, WorksWizard } from './WorksWizard';
 import { Confirm, cx } from './ui';
 
-interface HFile { id: string; kind: string; name: string | null }
+interface HFile { id: string; kind: string; name: string | null; created_at?: string; archived?: boolean }
 interface HComment { id: string; author_id: string | null; text: string | null; sticker: string | null; created_at: string; edited_at: string | null; files: HFile[] }
 interface HRecord {
   id: string; title: string | null; diagnosis: string | null; description: string | null; tooth: string | null; doctor_id: string | null;
@@ -326,13 +326,24 @@ function Photos({ files, onOpen }: { files: HFile[]; onOpen: (i: number) => void
     <div className="flex flex-wrap gap-1">
       {files.map((f, i) => f.kind === 'image' || f.kind === 'xray' ? (
         <button key={f.id} type="button" onClick={() => onOpen(i)} aria-label={`Rasm ${i + 1}`} className="relative h-[84px] w-[118px] overflow-hidden bg-muted sm:w-[146px]">
-          <img src={`/api/files/${f.id}?thumb=1`} alt="" loading="lazy" className="h-full w-full object-cover" />
+          {f.archived ? <ArchivedTile at={f.created_at} /> : <img src={`/api/files/${f.id}`} alt="" loading="lazy" className="h-full w-full object-cover" />}
           <span className="absolute top-0.5 right-1.5 text-[13px] font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.6)]">{i + 1}</span>
         </button>
       ) : (
         <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="grid h-[84px] w-[118px] place-items-center rounded bg-white p-2 text-center text-xs !text-sub no-underline ring-1 ring-line">{f.name ?? 'Fayl'}</a>
       ))}
     </div>
+  );
+}
+
+/** Telegram arxivdagi rasm: serverda saqlanmaydi — chiroyli belgi, bosilsa Telegramdan yuklanadi. */
+export function ArchivedTile({ at }: { at?: string }) {
+  return (
+    <span className="flex h-full w-full flex-col items-center justify-center gap-1 bg-gradient-to-br from-[#e0f2fe] to-[#ede9fe] text-[#0369a1]">
+      <ImageIcon size={26} strokeWidth={1.6} />
+      <span className="text-[11px] font-semibold">Rasm</span>
+      {at && <span className="text-[10px] text-[#64748b]">{dmy(at)} · arxivda</span>}
+    </span>
   );
 }
 
@@ -354,7 +365,8 @@ function Lightbox({ files, start, onClose }: { files: HFile[]; start: number; on
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-6" onClick={(e) => e.stopPropagation()}>
         {imgs.length > 1 && <button type="button" onClick={() => setI((i - 1 + imgs.length) % imgs.length)} aria-label="Oldingi" className="absolute left-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronLeft size={26} /></button>}
-        <img key={imgs[i]!.id} src={`/api/files/${imgs[i]!.id}`} alt="" className="max-h-full max-w-full object-contain" style={{ background: `center / contain no-repeat url(/api/files/${imgs[i]!.id}?thumb=1)` }} />
+        {imgs[i]!.archived && <span className="absolute text-sm text-white/70">Telegram arxivdan yuklanmoqda…</span>}
+        <img key={imgs[i]!.id} src={`/api/files/${imgs[i]!.id}`} alt="" className="relative max-h-full max-w-full object-contain" />
         {imgs.length > 1 && <button type="button" onClick={() => setI((i + 1) % imgs.length)} aria-label="Keyingi" className="absolute right-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronRight size={26} /></button>}
       </div>
     </div>

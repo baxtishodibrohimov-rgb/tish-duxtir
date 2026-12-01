@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Check, ChevronRight, Download, PieChart } from 'lucide-react';
+import { Check, ChevronRight, Download, PieChart, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -10,7 +11,7 @@ import { cx } from '@/components/ui';
 
 interface Row { id: string | null; name: string; amount: number; days?: number; daily?: number; lunch?: number }
 interface Dist { income: number; doctors: Row[]; technicians: Row[]; nurses: Row[]; fund_percent: number; fund: number; fund_used: number; profit: number }
-interface Att { user_id: string; full_name: string; color: string; role: string; present: boolean; rate: number; lunch: number }
+interface Att { user_id: string; full_name: string; color: string; role: string; present: boolean; confirmed: boolean; rate: number; lunch: number }
 
 /**
  * Kassa → Pul taqsimoti: kassaga tushgan pul qayerga ketadi.
@@ -26,7 +27,7 @@ export function Distribution({ from, to, label }: { from: string; to: string; la
   const lines: { key: string; label: string; tone: string; amount: number; rows?: Row[]; hint?: string }[] = [
     { key: 'doc', label: 'Shifokorlarga', tone: '#7c3aed', amount: sum(d.doctors), rows: d.doctors, hint: 'praysdagi ulush, to‘lovga proporsional' },
     { key: 'tech', label: 'Texniklarga', tone: '#c026d3', amount: sum(d.technicians), rows: d.technicians, hint: 'lab narxi, to‘lovga proporsional' },
-    { key: 'nurse', label: 'Hamshiralarga', tone: '#0891b2', amount: sum(d.nurses), rows: d.nurses, hint: 'kunlik + obed, ishlagan kunlar' },
+    { key: 'nurse', label: 'Hamshiralarga', tone: '#0891b2', amount: sum(d.nurses), rows: d.nurses, hint: 'kunlik + obed, tasdiqlangan kunlar' },
     { key: 'fund', label: `Klinika fondi ${d.fund_percent}%`, tone: '#d97706', amount: d.fund,
       hint: `xarajatlar uchun · ishlatildi ${money(d.fund_used)} · ${d.fund - d.fund_used >= 0 ? `qoldi ${money(d.fund - d.fund_used)}` : `oshib ketdi ${money(d.fund_used - d.fund)}`}` },
   ];
@@ -90,27 +91,49 @@ export function Distribution({ from, to, label }: { from: string; to: string; la
   );
 }
 
-/** "Ishlaganlar": shu kuni kelgan hamshiralar — belgilansa kunlik summa va obed hisoblanadi. */
+/**
+ * "Ishlaganlar": kelgan hamshiralarni belgilang → "Tasdiqlash" → har biriga kunlik + obed kassadan darhol xarajat (pul berildi).
+ * Tasdiqlanganini faqat rahbar bekor qiladi (xarajat ham o'chadi).
+ */
 function Attendance({ date }: { date: string }) {
-  const { branch, can } = useOrg();
+  const { branch, can, me } = useOrg();
   const q = useQuery({ queryKey: ['cash', 'attendance', branch.id, date], queryFn: () => http.get<Att[]>(`/api/attendance?branch_id=${branch.id}&date=${date}`) });
   const edit = can('cashbox.edit', branch.id);
-  const toggle = useAction((a: Att) => http.post('/api/attendance', { branch_id: branch.id, user_id: a.user_id, date, present: !a.present }), { invalidate: [['cash']] });
+  const inv = { invalidate: [['cash'], ['ledger'], ['money_moves']] as string[][] };
+  const toggle = useAction((a: Att) => http.post('/api/attendance', { branch_id: branch.id, user_id: a.user_id, date, present: !a.present }), inv);
+  const confirm = useAction(() => http.post<{ count: number; total: number }>('/api/attendance/confirm', { branch_id: branch.id, date }),
+    { ...inv, onDone: (r) => toast.success(`Tasdiqlandi: ${r.count} ta hamshira · kassadan −${money(r.total)} so‘m`) });
+  const undo = useAction((a: Att) => http.post('/api/attendance/unconfirm', { branch_id: branch.id, user_id: a.user_id, date }), { ...inv, success: 'Tasdiq bekor qilindi' });
   const list = q.data ?? [];
+  const pending = list.filter((a) => a.present && !a.confirmed);
+  const sumPending = pending.reduce((x, a) => x + Number(a.rate) + Number(a.lunch), 0);
   return (
     <div className="flex flex-col gap-2 border-t border-line bg-surface px-4 py-3">
-      <span className="text-sm font-semibold">{dmy(date)} — ishlaganlar <span className="font-normal text-sub">(belgilangan hamshiraga kunlik summa va obed yoziladi)</span></span>
-      {list.length === 0 && <span className="text-sm text-sub">Ro‘yxat bo‘sh. Sozlamalar → Maosh bo‘limida hamshiralarning kunlik summasini kiriting.</span>}
+      <span className="text-sm font-semibold">{dmy(date)} — ishlagan hamshiralar <span className="font-normal text-sub">(belgilang va «Tasdiqlash»ni bosing — kunlik + obed kassadan chiqadi)</span></span>
+      {list.length === 0 && <span className="text-sm text-sub">Ro‘yxat bo‘sh. Sozlamalar → Maosh bo‘limida hamshiralarning kunlik summasi va obedini kiriting.</span>}
       <div className="flex flex-wrap gap-2">
-        {list.map((a) => (
+        {list.map((a) => a.confirmed ? (
+          <span key={a.user_id} className="inline-flex h-10 items-center gap-2 rounded-full border border-[#86efac] bg-[#dcfce7] px-3.5 text-sm text-[#166534]" title="Tasdiqlangan — pul berildi">
+            <Check size={15} />{a.full_name}<span className="text-xs">−{money(Number(a.rate) + Number(a.lunch))} · berildi</span>
+            {me.role === 'owner' && <button type="button" onClick={() => { if (confirm_('Tasdiq bekor qilinsinmi? Kassadagi xarajat ham o‘chadi.')) undo.mutate(a); }} aria-label={`${a.full_name}: tasdiqni bekor qilish`} className="ml-1 text-[#166534]/60 hover:text-bad"><X size={14} /></button>}
+          </span>
+        ) : (
           <button key={a.user_id} type="button" disabled={!edit || toggle.isPending} aria-pressed={a.present} onClick={() => toggle.mutate(a)}
-            title={edit ? (a.present ? 'Olib tashlash' : 'Ishladi deb belgilash') : 'Belgilash uchun kassa ruxsati kerak'}
+            title={edit ? (a.present ? 'Olib tashlash' : 'Keldi deb belgilash') : 'Belgilash uchun kassa ruxsati kerak'}
             className={cx('inline-flex h-10 items-center gap-2 rounded-full border px-3.5 text-sm', a.present ? 'border-primary bg-primary text-white' : 'border-line bg-white text-fg hover:border-primary')}>
             <span className={cx('grid h-5 w-5 place-items-center rounded-full', a.present ? 'bg-white/25' : 'border border-line')}>{a.present && <Check size={13} />}</span>
-            {a.full_name}<span className={cx('text-xs', a.present ? 'text-white/80' : 'text-sub')}>{money(a.rate)}{a.lunch ? ` + ${money(a.lunch)}` : ''}</span>
+            {a.full_name}<span className={cx('text-xs', a.present ? 'text-white/80' : 'text-sub')}>{money(a.rate)}{Number(a.lunch) ? ` + ${money(a.lunch)}` : ''}</span>
           </button>
         ))}
       </div>
+      {edit && pending.length > 0 && (
+        <button type="button" disabled={confirm.isPending} onClick={() => confirm.mutate(undefined)}
+          className="inline-flex h-11 items-center gap-2 self-start rounded-lg bg-[#15803d] px-4 text-[15px] font-semibold text-white disabled:opacity-60">
+          <Check size={18} /> Tasdiqlash — {pending.length} ta · kassadan −{money(sumPending)} so‘m
+        </button>
+      )}
     </div>
   );
 }
+
+const confirm_ = (t: string) => window.confirm(t);

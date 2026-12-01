@@ -1,10 +1,9 @@
 // Rasmlar arxivi: har kecha bemor fayllari yopiq Telegram kanalga yuboriladi.
-//   * Serverda har bir rasmning kichik nusxasi (thumb) doim qoladi — ro'yxatlar tez ochiladi.
+//   * Serverda hech narsa qolmaydi: arxivdagi rasm o'rnida "Rasm" kartochkasi, bosilsa Telegramdan olinadi.
 //   * Asl fayl kanalga yuborilgandan keyin orgs.archive_keep_days kun o'tib serverdan o'chiriladi.
 //   * Asl fayl kerak bo'lsa — server uni Telegramdan olib beradi (bot 20 MB gacha faylni qaytara oladi).
 import fs from 'node:fs';
 import path from 'node:path';
-import sharp from 'sharp';
 import { config } from './config.js';
 import { pool, one, many } from './db.js';
 import { API, enabled, tg } from './routes/telegram.js';
@@ -17,18 +16,6 @@ export const absOf = (rel: string) => {
   if (!abs.startsWith(config.filesDir + path.sep)) throw new Error('Noto‘g‘ri yo‘l');
   return abs;
 };
-
-/** Rasmdan kichik nusxa (480px, webp). HEIC kabi o'qib bo'lmaydiganlar uchun null. */
-export async function makeThumb(rel: string, mime: string | null): Promise<string | null> {
-  if (!mime?.startsWith('image/')) return null;
-  const thumbRel = rel.replace(/(\.[a-z0-9]+)?$/i, '.thumb.webp');
-  try {
-    await sharp(absOf(rel), { failOn: 'none' }).rotate().resize(480, 480, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 70 }).toFile(absOf(thumbRel));
-    return thumbRel;
-  } catch {
-    return null;
-  }
-}
 
 const tashkentToday = async () => (await one<any>(pool, `select ((now() at time zone 'Asia/Tashkent')::date)::text d, extract(hour from now() at time zone 'Asia/Tashkent')::int h`))!;
 const dmy = (s: string) => s.split('-').reverse().join('.');
@@ -82,10 +69,6 @@ export async function archiveOrg(orgId: string, allDays = false) {
         try { abs = absOf(r.storage_path); } catch { continue; }
         if (!fs.existsSync(abs)) { await pool.query(`update record_files set archive_error = 'Fayl serverda topilmadi' where id = $1`, [r.id]); continue; }
         if (Number(r.size_bytes) > TG_UPLOAD_MAX) { await pool.query(`update record_files set archive_error = 'Fayl 50 MB dan katta' where id = $1`, [r.id]); continue; }
-        if (!r.thumb_path) {
-          const th = await makeThumb(r.storage_path, r.mime);
-          if (th) await pool.query('update record_files set thumb_path = $2 where id = $1', [r.id, th]);
-        }
         ok.push({ ...r, abs });
       }
       if (!ok.length) continue;
@@ -119,7 +102,7 @@ export async function archiveOrg(orgId: string, allDays = false) {
 /** Kanalga yuborilganiga N kun bo'lgan asl fayllarni serverdan o'chirish (kichik nusxa qoladi). */
 export async function cleanupOrg(orgId: string) {
   const rows = await many<any>(pool, `
-    select f.id, f.storage_path from record_files f join orgs o on o.id = f.org_id
+    select f.id, f.storage_path, f.thumb_path from record_files f join orgs o on o.id = f.org_id
      where f.org_id = $1 and f.tg_file_id is not null and f.local_deleted_at is null
        and f.archived_at < now() - make_interval(days => o.archive_keep_days) and coalesce(f.size_bytes, 0) <= $2`, [orgId, TG_DOWNLOAD_MAX]);
   let freed = 0;
@@ -127,7 +110,8 @@ export async function cleanupOrg(orgId: string) {
     try {
       const abs = absOf(r.storage_path);
       if (fs.existsSync(abs)) { freed += fs.statSync(abs).size; fs.rmSync(abs, { force: true }); }
-      await pool.query('update record_files set local_deleted_at = now() where id = $1', [r.id]);
+      if (r.thumb_path) { const t = absOf(r.thumb_path); if (fs.existsSync(t)) { freed += fs.statSync(t).size; fs.rmSync(t, { force: true }); } }
+      await pool.query('update record_files set local_deleted_at = now(), thumb_path = null where id = $1', [r.id]);
     } catch { /* keyingi safar */ }
   }
   return { deleted: rows.length, freed };

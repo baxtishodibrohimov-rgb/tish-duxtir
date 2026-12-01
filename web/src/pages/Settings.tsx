@@ -131,7 +131,7 @@ function Clinic() {
   );
 }
 
-// Rasmlar arxivi: har kecha fayllar yopiq Telegram kanalga, serverda kichik nusxa qoladi.
+// Rasmlar arxivi: har kecha fayllar yopiq Telegram kanalga; serverda hech narsa qolmaydi.
 interface ArchStatus { bot: boolean; linked: boolean; code: string | null; keep_days: number; last_run: string | null; pending: number; pending_bytes: number; archived: number; deleted: number; freed_bytes: number; local_bytes: number; errors: number }
 const mb = (b: number) => `${(Number(b) / 1024 / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} MB`;
 function PhotoArchive() {
@@ -161,7 +161,7 @@ function PhotoArchive() {
             <Button size="sm" className="self-start" onClick={() => void q.refetch()}>Yangilash</Button>
           </div>
         )}
-        <Item label="Asl faylni serverda saqlash, kun" hint="Kanalga yuborilgandan keyin shuncha kun o‘tib asl fayl serverdan o‘chiriladi (kichik nusxa qoladi, asl fayl kerak bo‘lsa Telegramdan olinadi)">
+        <Item label="Asl faylni serverda saqlash, kun" hint="0 — kanalga yuborilishi bilan serverdan o‘chiriladi. Dasturda o‘rnida «Rasm» belgisi turadi, bosilsa Telegramdan ochiladi">
           <span className="flex items-center gap-2">
             <input type="number" min={0} max={365} aria-label="Saqlash kunlari" className={cx(SIN, '!w-20 text-right')} value={keep ?? String(s.keep_days)} onChange={(e) => setKeep(e.target.value)} />
             {keep !== null && keep !== String(s.keep_days) && <Button size="sm" variant="primary" loading={saveKeep.isPending} onClick={() => saveKeep.mutate(undefined)}>Saqlash</Button>}
@@ -259,7 +259,7 @@ function ScheduleTab() {
 }
 
 // ---------------- Maosh ----------------
-interface PayStaff { id: string; user_id: string; full_name: string; role: Member['role']; color: string; daily_rate: number; is_active: boolean }
+interface PayStaff { id: string; user_id: string; full_name: string; role: Member['role']; color: string; daily_rate: number; lunch: number; is_active: boolean }
 interface PaySettings { doctor_share_percent: number; clinic_fund_percent: number; nurse_lunch: number; staff: PayStaff[] }
 function Salary() {
   const { refresh } = useOrg();
@@ -270,16 +270,16 @@ function Salary() {
 function SalaryForm({ s, onSaved }: { s: PaySettings; onSaved: () => void }) {
   const [pct, setPct] = useState(String(s.doctor_share_percent ?? 30));
   const [fund, setFund] = useState(String(s.clinic_fund_percent ?? 20));
-  const [lunch, setLunch] = useState(String(s.nurse_lunch ?? 0));
   const [rates, setRates] = useState<Record<string, string>>(() => Object.fromEntries(s.staff.map((x) => [x.id, x.daily_rate ? String(x.daily_rate) : ''])));
+  const [lunches, setLunches] = useState<Record<string, string>>(() => Object.fromEntries(s.staff.map((x) => [x.id, x.lunch ? String(x.lunch) : ''])));
   const [all, setAll] = useState(false);
   const n = (v: string, max?: number) => { const x = Math.max(0, Number(v) || 0); return max ? Math.min(max, x) : Math.round(x); };
   const save = useAction(async () => {
     await http.patch('/api/org', { doctor_share_percent: n(pct, 100) });
-    await http.patch('/api/payroll/settings', { clinic_fund_percent: n(fund, 100), nurse_lunch: n(lunch),
-      rates: s.staff.map((x) => ({ member_id: x.id, daily_rate: n(rates[x.id] ?? '') })) });
+    await http.patch('/api/payroll/settings', { clinic_fund_percent: n(fund, 100),
+      rates: s.staff.map((x) => ({ member_id: x.id, daily_rate: n(rates[x.id] ?? ''), lunch: n(lunches[x.id] ?? '') })) });
   }, { success: 'Saqlandi', onDone: onSaved });
-  const staff = s.staff.filter((x) => x.is_active && (all || x.role === 'assistant' || x.daily_rate > 0));
+  const staff = s.staff.filter((x) => x.is_active && (all || x.role === 'assistant' || x.daily_rate > 0 || x.lunch > 0));
   return (
     <div className="flex max-w-[860px] flex-col gap-4">
       <Group title="Pul taqsimoti">
@@ -289,19 +289,19 @@ function SalaryForm({ s, onSaved }: { s: PaySettings; onSaved: () => void }) {
         <Item label="Klinika fondi, %" hint="Kassaga tushgan umumiy summadan — kommunal, soliq va boshqa xarajatlar uchun">
           <input type="number" min={0} max={100} aria-label="Klinika fondi" className={cx(SIN, '!w-24 text-right')} value={fund} onChange={(e) => setFund(e.target.value)} />
         </Item>
-        <Item label="Hamshiralar obedi, so‘m" hint="Hammaga bir xil — ishlagan har bir kun uchun kunlik summaga qo‘shiladi">
-          <input type="number" min={0} aria-label="Obed" className={cx(SIN, '!w-36 text-right')} value={lunch} onChange={(e) => setLunch(e.target.value)} />
-        </Item>
       </Group>
-      <Group title="Kunlik summa (hamshiralar)">
+      <Group title="Hamshiralar: kunlik summa va obed">
         <div className="flex flex-col py-2">
-          <span className="pb-2 text-sm text-sub">Kassa → «pul taqsimoti» ostida shu kuni ishlaganlar belgilanadi — har biriga kunlik summa va obed yoziladi.</span>
+          <span className="pb-2 text-sm text-sub">Kassa → «ishlaganlar»: kelganini belgilab «Tasdiqlash» bosilsa — kunlik + obed kassadan darhol xarajat bo‘ladi.</span>
+          <div className="flex items-center gap-3 pb-1 text-xs text-sub"><span className="flex-1" /><span className="w-36 text-right">Kunlik</span><span className="w-36 text-right">Obed</span><span className="w-10" /></div>
           {staff.map((x) => (
             <label key={x.id} className="flex items-center gap-3 border-t border-line py-2 text-sm">
               <span className="h-2.5 w-2.5 flex-none rounded-full" style={{ background: x.color }} />
               <span className="flex-1">{x.full_name} <span className="text-xs text-sub">· {ROLE_LABEL[x.role]}</span></span>
               <input type="number" min={0} placeholder="0" aria-label={`${x.full_name}: kunlik summa`} className={cx(SIN, '!w-36 text-right')}
                 value={rates[x.id] ?? ''} onChange={(e) => setRates({ ...rates, [x.id]: e.target.value })} />
+              <input type="number" min={0} placeholder="0" aria-label={`${x.full_name}: obed`} className={cx(SIN, '!w-36 text-right')}
+                value={lunches[x.id] ?? ''} onChange={(e) => setLunches({ ...lunches, [x.id]: e.target.value })} />
               <span className="w-10 text-sub">so‘m</span>
             </label>
           ))}

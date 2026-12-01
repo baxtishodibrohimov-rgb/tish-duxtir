@@ -26,11 +26,11 @@ export async function historyRoutes(app: FastifyInstance) {
              coalesce((select json_agg(json_build_object('name', p.name, 'unit', p.unit, 'qty', l.qty) order by l.position)
                          from stock_docs d join stock_doc_lines l on l.doc_id = d.id join products p on p.id = l.product_id
                         where r.act_id is not null and d.act_id = r.act_id and d.status = 'posted' and d.reversal_of is null), '[]') mats,
-             coalesce((select json_agg(json_build_object('id', f.id, 'kind', f.kind, 'name', f.name) order by f.created_at)
+             coalesce((select json_agg(json_build_object('id', f.id, 'kind', f.kind, 'name', f.name, 'created_at', f.created_at, 'archived', f.local_deleted_at is not null) order by f.created_at)
                          from record_files f where f.record_id = r.id and f.comment_id is null), '[]') files,
              coalesce((select json_agg(json_build_object('id', k.id, 'author_id', k.author_id, 'text', k.text, 'sticker', k.sticker,
                                                          'created_at', k.created_at, 'edited_at', k.edited_at,
-                                                         'files', coalesce((select json_agg(json_build_object('id', f.id, 'kind', f.kind, 'name', f.name) order by f.created_at)
+                                                         'files', coalesce((select json_agg(json_build_object('id', f.id, 'kind', f.kind, 'name', f.name, 'created_at', f.created_at, 'archived', f.local_deleted_at is not null) order by f.created_at)
                                                                               from record_files f where f.comment_id = k.id), '[]')) order by k.created_at)
                          from record_comments k where k.record_id = r.id), '[]') comments
         from treatment_records r left join acts a on a.id = r.act_id

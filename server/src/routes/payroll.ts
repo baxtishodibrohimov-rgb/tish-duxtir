@@ -5,8 +5,9 @@ import { z } from 'zod';
 import { tx, one, many } from '../db.js';
 import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
-import { forbidden, notFound } from '../errors.js';
+import { bad, forbidden, notFound } from '../errors.js';
 import { accruals } from '../ledger.js';
+import { notifyPayout } from './telegram.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -17,7 +18,7 @@ export async function payrollRoutes(app: FastifyInstance) {
     if (!can(m, 'settings.edit') && !can(m, 'cashbox.view')) throw forbidden();
     return tx(m.user_id, async (c) => {
       const org = await one<any>(c, 'select doctor_share_percent, clinic_fund_percent, nurse_lunch from orgs where id = $1', [m.org_id]);
-      const staff = await many(c, `select m.id, m.user_id, m.full_name, m.role, m.color, m.daily_rate, m.is_active
+      const staff = await many(c, `select m.id, m.user_id, m.full_name, m.role, m.color, m.daily_rate, m.lunch, m.is_active
                                      from members m where m.org_id = $1 order by m.is_active desc, m.role = 'assistant' desc, m.full_name`, [m.org_id]);
       return { ...org, staff };
     });
@@ -29,12 +30,12 @@ export async function payrollRoutes(app: FastifyInstance) {
     const b = z.object({
       clinic_fund_percent: z.number().min(0).max(100).optional(),
       nurse_lunch: z.number().int().min(0).optional(),
-      rates: z.array(z.object({ member_id: z.string().uuid(), daily_rate: z.number().int().min(0) })).max(500).optional(),
+      rates: z.array(z.object({ member_id: z.string().uuid(), daily_rate: z.number().int().min(0), lunch: z.number().int().min(0).optional() })).max(500).optional(),
     }).parse(req.body);
     return tx(m.user_id, async (c) => {
       if (b.clinic_fund_percent !== undefined) await c.query('update orgs set clinic_fund_percent = $2 where id = $1', [m.org_id, b.clinic_fund_percent]);
       if (b.nurse_lunch !== undefined) await c.query('update orgs set nurse_lunch = $2 where id = $1', [m.org_id, b.nurse_lunch]);
-      for (const r of b.rates ?? []) await c.query('update members set daily_rate = $3 where id = $1 and org_id = $2', [r.member_id, m.org_id, r.daily_rate]);
+      for (const r of b.rates ?? []) await c.query('update members set daily_rate = $3, lunch = coalesce($4, lunch) where id = $1 and org_id = $2', [r.member_id, m.org_id, r.daily_rate, r.lunch ?? null]);
       return { ok: true };
     });
   });
@@ -47,8 +48,9 @@ export async function payrollRoutes(app: FastifyInstance) {
     if (!can(m, 'cashbox.view', q.branch_id)) throw forbidden();
     return tx(m.user_id, (c) => many(c, `
       select mm.user_id, mm.full_name, mm.color, mm.role, mm.daily_rate,
-             a.id is not null as present, coalesce(a.daily_rate, mm.daily_rate) rate, coalesce(a.lunch, g.nurse_lunch) lunch
-        from members mm join orgs g on g.id = mm.org_id
+             a.id is not null as present, a.confirmed_at is not null as confirmed, a.confirmed_at,
+             coalesce(a.daily_rate, mm.daily_rate) rate, coalesce(a.lunch, mm.lunch) lunch
+        from members mm
         left join staff_attendance a on a.user_id = mm.user_id and a.branch_id = $2 and a.work_date = $3
        where mm.org_id = $1 and mm.is_active and (mm.role = 'assistant' or mm.daily_rate > 0 or a.id is not null)
          and (mm.all_branches or exists (select 1 from member_branches mb where mb.member_id = mm.id and mb.branch_id = $2))
@@ -60,15 +62,71 @@ export async function payrollRoutes(app: FastifyInstance) {
     const b = z.object({ branch_id: z.string().uuid(), user_id: z.string().uuid(), date: DATE, present: z.boolean() }).parse(req.body);
     if (!can(m, 'cashbox.edit', b.branch_id)) throw forbidden();
     return tx(m.user_id, async (c) => {
-      const mem = await one<any>(c, 'select daily_rate from members where user_id = $1 and org_id = $2', [b.user_id, m.org_id]);
+      const mem = await one<any>(c, 'select daily_rate, lunch from members where user_id = $1 and org_id = $2', [b.user_id, m.org_id]);
       if (!mem) throw notFound('Xodim topilmadi');
+      const cur = await one<any>(c, 'select confirmed_at from staff_attendance where branch_id = $1 and user_id = $2 and work_date = $3', [b.branch_id, b.user_id, b.date]);
+      if (cur?.confirmed_at) throw bad('Tasdiqlangan — o‘zgartirib bo‘lmaydi');
       if (b.present) {
         await c.query(`insert into staff_attendance (org_id, branch_id, user_id, work_date, daily_rate, lunch, created_by)
-                       values ($1, $2, $3, $4, $5, (select nurse_lunch from orgs where id = $1), $6)
-                       on conflict (branch_id, user_id, work_date) do nothing`, [m.org_id, b.branch_id, b.user_id, b.date, mem.daily_rate, m.user_id]);
+                       values ($1, $2, $3, $4, $5, $6, $7)
+                       on conflict (branch_id, user_id, work_date) do nothing`, [m.org_id, b.branch_id, b.user_id, b.date, mem.daily_rate, mem.lunch, m.user_id]);
       } else {
-        await c.query('delete from staff_attendance where branch_id = $1 and user_id = $2 and work_date = $3', [b.branch_id, b.user_id, b.date]);
+        await c.query('delete from staff_attendance where branch_id = $1 and user_id = $2 and work_date = $3 and confirmed_at is null', [b.branch_id, b.user_id, b.date]);
       }
+      return { ok: true };
+    });
+  });
+
+  // "Tasdiqlash": belgilangan hamshiralarga kunlik + obed — kassadan darhol xarajat (pul berildi).
+  //   Pul hamshiraning kontragentiga yoziladi (bo'lmasa — avtomatik yaratiladi), "Naqd pul" kassasidan.
+  app.post('/api/attendance/confirm', async (req) => {
+    const m = requireMember(req);
+    const b = z.object({ branch_id: z.string().uuid(), date: DATE, cashbox_id: z.string().uuid().optional() }).parse(req.body);
+    if (!can(m, 'cashbox.edit', b.branch_id)) throw forbidden();
+    const moves: string[] = [];
+    const res = await tx(m.user_id, async (c) => {
+      const rows = await many<any>(c, `select a.id, a.user_id, a.daily_rate, a.lunch, mm.full_name from staff_attendance a
+                                          join members mm on mm.user_id = a.user_id and mm.org_id = a.org_id
+                                         where a.org_id = $1 and a.branch_id = $2 and a.work_date = $3 and a.confirmed_at is null`, [m.org_id, b.branch_id, b.date]);
+      if (!rows.length) throw bad('Tasdiqlanadigan belgi yo‘q');
+      const box = b.cashbox_id
+        ? await one<any>(c, 'select id from cashboxes where id = $1 and branch_id = $2', [b.cashbox_id, b.branch_id])
+        : await one<any>(c, `select id from cashboxes where branch_id = $1 and not archived order by (method = 'cash') desc, position limit 1`, [b.branch_id]);
+      if (!box) throw bad('Kassa topilmadi');
+      let cat = await one<any>(c, `select id from expense_categories where org_id = $1 and lower(name) = 'hamshiralar'`, [m.org_id]);
+      if (!cat) cat = await one<any>(c, `insert into expense_categories (org_id, name) values ($1, 'Hamshiralar') returning id`, [m.org_id]);
+      const today = (await one<any>(c, `select ((now() at time zone 'Asia/Tashkent')::date)::text d`))!.d;
+      const at = b.date === today ? new Date().toISOString() : `${b.date}T12:00:00+05:00`;
+      let total = 0;
+      for (const r of rows) {
+        let cp = await one<any>(c, `select id from counterparties where org_id = $1 and member_user_id = $2`, [m.org_id, r.user_id]);
+        if (!cp) cp = await one<any>(c, `insert into counterparties (org_id, type, name, member_user_id) values ($1, 'assistant', $2, $3) returning id`, [m.org_id, r.full_name, r.user_id]);
+        const amount = Number(r.daily_rate) + Number(r.lunch);
+        let moveId: string | null = null;
+        if (amount > 0) {
+          const mv = await one<any>(c, `insert into money_moves (org_id, kind, cashbox_id, amount, counterparty_id, category_id, note, moved_at, created_by)
+                                        values ($1, 'expense', $2, $3, $4, $5, $6, $7, $8) returning id`,
+            [m.org_id, box.id, amount, cp.id, cat.id, `Kunlik ${Number(r.daily_rate).toLocaleString('ru-RU')} + obed ${Number(r.lunch).toLocaleString('ru-RU')} · ${b.date.split('-').reverse().join('.')}`, at, m.user_id]);
+          moveId = mv.id; total += amount; moves.push(mv.id);
+        }
+        await c.query('update staff_attendance set confirmed_at = now(), confirmed_by = $2, move_id = $3 where id = $1', [r.id, m.user_id, moveId]);
+      }
+      return { count: rows.length, total };
+    });
+    for (const id of moves) void notifyPayout(id);   // Telegram ulangan bo'lsa — hamshiraga xabar
+    return res;
+  });
+
+  // Tasdiqni bekor qilish (faqat rahbar): xarajat ham o'chadi.
+  app.post('/api/attendance/unconfirm', async (req) => {
+    const m = requireMember(req);
+    const b = z.object({ branch_id: z.string().uuid(), user_id: z.string().uuid(), date: DATE }).parse(req.body);
+    if (m.role !== 'owner') throw forbidden('Faqat rahbar bekor qila oladi');
+    return tx(m.user_id, async (c) => {
+      const a = await one<any>(c, 'select id, move_id from staff_attendance where branch_id = $1 and user_id = $2 and work_date = $3 and org_id = $4', [b.branch_id, b.user_id, b.date, m.org_id]);
+      if (!a) throw notFound();
+      if (a.move_id) await c.query('delete from money_moves where id = $1', [a.move_id]);
+      await c.query('update staff_attendance set confirmed_at = null, confirmed_by = null, move_id = null where id = $1', [a.id]);
       return { ok: true };
     });
   });
@@ -90,7 +148,7 @@ export async function payrollRoutes(app: FastifyInstance) {
                         left join acts a on a.id = mm.act_id`, p),
         many<any>(c, `select a.user_id, ${MEM('a.user_id')} name, count(*)::int days,
                              sum(a.daily_rate)::bigint daily, sum(a.lunch)::bigint lunch
-                        from staff_attendance a where a.org_id = $1 and a.branch_id = $2 and a.work_date between $3 and $4
+                        from staff_attendance a where a.org_id = $1 and a.branch_id = $2 and a.work_date between $3 and $4 and a.confirmed_at is not null
                        group by a.user_id order by name`, p),
         one<any>(c, 'select clinic_fund_percent from orgs where id = $1', [m.org_id]),
       ]);
@@ -171,7 +229,7 @@ export async function payrollRoutes(app: FastifyInstance) {
                            left join acts a on a.id = mm.act_id left join patients pt on pt.id = mm.patient_id join cashboxes cb on cb.id = mm.cashbox_id
                           where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [m.org_id, q.branch_id, from, q.to, uid])
         : await many(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
-                            and work_date between $3 and $4 order by work_date`, [m.org_id, q.branch_id, from, q.to, uid]);
+                            and work_date between $3 and $4 and confirmed_at is not null order by work_date`, [m.org_id, q.branch_id, from, q.to, uid]);
       const [payments, invoices] = await Promise.all([
         many(c, `select mm.id, mm.moved_at, mm.amount, mm.note, cb.name box from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id
                   where mm.counterparty_id = $1 and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at >= $3::date and mm.moved_at < $4::date + 1

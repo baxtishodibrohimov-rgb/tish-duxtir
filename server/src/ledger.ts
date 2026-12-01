@@ -12,7 +12,7 @@ export async function accruals(c: Db, org: string, branch: string, kind: StaffKi
                             from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
                             left join acts a on a.id = mm.act_id group by 1`, [org, branch, from, to])
     : await many<any>(c, `select user_id uid, sum(daily_rate + lunch)::bigint v from staff_attendance
-                           where org_id = $1 and branch_id = $2 and work_date between $3 and $4 group by 1`, [org, branch, from, to]);
+                           where org_id = $1 and branch_id = $2 and work_date between $3 and $4 and confirmed_at is not null group by 1`, [org, branch, from, to]);
   for (const r of rows) if (r.uid) map.set(r.uid, Number(r.v));
   return map;
 }
@@ -45,7 +45,7 @@ export async function staffLines(c: Db, org: string, branch: string, cp: { type:
                       left join acts a on a.id = mm.act_id left join patients pt on pt.id = mm.patient_id join cashboxes cb on cb.id = mm.cashbox_id
                      where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [org, branch, from, to, cp.member_user_id])
     : many<any>(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
-                       and work_date between $3 and $4 order by work_date`, [org, branch, from, to, cp.member_user_id]);
+                       and work_date between $3 and $4 and confirmed_at is not null order by work_date`, [org, branch, from, to, cp.member_user_id]);
 }
 
 /** Texnik: laboratoriya buyurtmalari bo'yicha hisoblangan, berilgan, qarz — filial bo'yicha. */

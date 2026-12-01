@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Plus, Banknote, CreditCard, Smartphone, Landmark, Pencil, Trash2, Settings as Gear, WalletCards, ListChecks, Users, TrendingDown, X, UserRound, Download, Wallet, ChevronDown, ChevronRight, ChevronLeft, CalendarDays, Stethoscope } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Plus, Banknote, CreditCard, Smartphone, Landmark, Pencil, Trash2, Settings as Gear, WalletCards, ListChecks, Users, TrendingDown, X, UserRound, Download, Wallet, ChevronDown, ChevronRight, ChevronLeft, CalendarDays, Stethoscope, Lock } from 'lucide-react';
 import { downloadXlsx, fileSafe, type XCell, type XSheet } from '@/lib/xlsx';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
@@ -13,13 +13,15 @@ import { PatientPicker } from '@/components/PatientPicker';
 import { Button, Card, Empty, Field, Input, Modal, PageLoader, PillTabs, Select, TD, TH, cx } from '@/components/ui';
 import { TechList, TechProfile } from './Technicians';
 import { Distribution } from './Distribution';
+import { Closings, DayClose } from './CashClose';
 import { StaffList, StaffProfile, useLedger, type StaffKind } from './StaffLedger';
 import type { TechRow } from '@/lib/lab';
 
-type Sub = 'boxes' | 'ops' | 'parties' | 'expenses';
+type Sub = 'boxes' | 'ops' | 'parties' | 'expenses' | 'report';
 const SUBS: { key: Sub; label: string; icon: typeof Banknote }[] = [
   { key: 'boxes', label: 'Kassalar', icon: WalletCards }, { key: 'ops', label: 'Operatsiyalar', icon: ListChecks },
   { key: 'parties', label: 'Kontragentlar', icon: Users }, { key: 'expenses', label: 'Xarajatlar', icon: TrendingDown },
+  { key: 'report', label: 'Hisobot', icon: Lock },
 ];
 
 /** "⬇ Excel" tugmasi — bosilganda .xlsx yuklab olinadi. */
@@ -151,6 +153,7 @@ export function Cashbox() {
       {sub === 'boxes' && <Boxes period={boxPeriod} />}
       {sub === 'ops' && <Operations period={period} />}
       {sub === 'parties' && <Parties />}
+      {sub === 'report' && <Closings />}
       {sub === 'expenses' && <Expenses onAdd={() => setOp('expense')} />}
       {op && <MoveModal kind={op} onClose={() => setOp(null)} />}
       {gear && (
@@ -241,6 +244,7 @@ function Boxes({ period }: { period: Period }) {
   }
   return (
     <div className="flex flex-col gap-3">
+      {oneDay && <DayClose date={from} />}
       <div className="flex flex-wrap gap-3">
         {cards.map(([k, l, v, c]) => (
           <button key={k} type="button" onClick={() => setOpen(open === k ? null : k)} aria-expanded={open === k}

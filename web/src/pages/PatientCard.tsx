@@ -11,7 +11,7 @@ import { VISIT_STATUS } from '@/lib/visit';
 import type { Act, ActItem, Cashbox, Patient, PriceCategory, PriceItem, RecordFile, Reminder, Room, Visit, Warehouse } from '@/lib/types';
 import { NewPatient } from './NewPatient';
 import { Plans } from '@/components/Plans';
-import { HistoryTab } from '@/components/History';
+import { ArchivedTile, HistoryTab } from '@/components/History';
 import { VisitModal } from '@/components/VisitModal';
 import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
@@ -57,7 +57,7 @@ export function PatientCard({ id }: { id: string }) {
       <section className="app-card flex flex-wrap items-stretch gap-x-4 gap-y-1 rounded-md border border-l-4 border-line bg-white pt-2 pr-3 pl-2 md:flex-nowrap md:pr-5"
         style={{ borderLeftColor: debt > 0 ? '#dc2626' : '#15803d' }}>
         <div className="grid h-[76px] w-[68px] flex-none place-items-end self-start overflow-hidden rounded bg-muted md:h-[110px] md:w-28 md:self-end md:rounded-b-none">
-          {p.photo_file_id ? <img src={`/api/files/${p.photo_file_id}?thumb=1`} alt="" className="h-full w-full object-cover" /> : <UserRound strokeWidth={1} className="-mb-2 h-[64px] w-[64px] fill-[#cfd8de] text-[#cfd8de] md:-mb-3 md:h-24 md:w-24" />}
+          {p.photo_file_id ? <img src={`/api/files/${p.photo_file_id}`} alt="" className="h-full w-full object-cover" /> : <UserRound strokeWidth={1} className="-mb-2 h-[64px] w-[64px] fill-[#cfd8de] text-[#cfd8de] md:-mb-3 md:h-24 md:w-24" />}
         </div>
         <div className="flex min-w-0 flex-1 flex-col justify-between gap-1 pt-1 pb-1 md:pt-2 md:pb-3">
           <span className="text-sm text-sub">{p.card_number}</span>
@@ -327,7 +327,9 @@ function FilesTab({ p }: { p: Patient }) {
         {(files.data ?? []).map((f) => (
           <button key={f.id} type="button" onClick={() => setView(f)} className="overflow-hidden rounded-xl border border-line bg-white text-left hover:shadow-pop">
             {f.mime?.startsWith('image/')
-              ? <img src={`/api/files/${f.id}?thumb=1`} alt={f.name ?? ''} loading="lazy" className="aspect-square w-full bg-muted object-cover" />
+              ? ((f as { local_deleted_at?: string | null }).local_deleted_at
+                ? <span className="block aspect-square w-full"><ArchivedTile at={f.created_at} /></span>
+                : <img src={`/api/files/${f.id}`} alt={f.name ?? ''} loading="lazy" className="aspect-square w-full bg-muted object-cover" />)
               : <div className="grid aspect-square place-items-center bg-muted text-sub"><FileText size={32} /></div>}
             <div className="truncate px-2 py-1.5 text-xs">{f.kind === 'xray' ? 'Rentgen' : f.name} · {dmy(f.created_at)}</div>
           </button>
