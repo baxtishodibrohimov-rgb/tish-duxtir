@@ -4,7 +4,7 @@ import { Download, Plus, UserRound, Wallet, X } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList } from '@/lib/hooks';
-import { dmy, isoDate, money } from '@/lib/format';
+import { dmy, isoDate, money, movedAt } from '@/lib/format';
 import { downloadXlsx, fileSafe } from '@/lib/xlsx';
 import { LAB_STATUS, type LabOrder, type TechRow } from '@/lib/lab';
 import type { Cashbox } from '@/lib/types';
@@ -82,7 +82,7 @@ export function TechProfile({ id, onBack }: { id: string; onBack: () => void }) 
   const save = useAction(() => {
     const amount = Math.round(Number(pay!.amt) || 0);
     if (amount <= 0) throw new Error('Summani kiriting');
-    return db.insert('money_moves', { kind: 'expense', cashbox_id: pay!.box || boxes.data?.[0]?.id, amount, counterparty_id: id, note: pay!.note.trim() || 'Texnikka to‘lov', moved_at: new Date(pay!.date + 'T12:00:00').toISOString() });
+    return db.insert('money_moves', { kind: 'expense', cashbox_id: pay!.box || boxes.data?.[0]?.id, amount, counterparty_id: id, note: pay!.note.trim() || 'Texnikka to‘lov', moved_at: movedAt(pay!.date) });
   }, { invalidate: ['lab', 'money_moves', 'cash'], success: 'To‘lov saqlandi', onDone: () => setPay(null) });
 
   const t = q.data;

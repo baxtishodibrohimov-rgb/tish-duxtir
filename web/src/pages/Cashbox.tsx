@@ -747,7 +747,7 @@ function PartyProfile({ cp, invoices, payments, purchased, onBack, onEdit, editO
     const m = md!; const amount = Math.round(Number(m.amt) || 0);
     if (amount <= 0) throw new Error('Summani kiriting');
     if (m.kind === 'inv') return m.id ? db.update('counterparty_invoices', m.id, { inv_date: m.date, description: m.desc, amount }) : db.insert('counterparty_invoices', { branch_id: branch.id, counterparty_id: cp.id, inv_date: m.date, description: m.desc, amount });
-    return db.insert('money_moves', { kind: 'expense', cashbox_id: m.box || boxes.data?.[0]?.id, amount, counterparty_id: cp.id, note: m.desc, moved_at: new Date(m.date + 'T12:00:00').toISOString() });
+    return db.insert('money_moves', { kind: 'expense', cashbox_id: m.box || boxes.data?.[0]?.id, amount, counterparty_id: cp.id, note: m.desc, moved_at: movedAt(m.date) });
   }, { invalidate: ['counterparty_invoices', 'money_moves', 'cash', 'stock'], success: 'Saqlandi', onDone: () => setMd(null) });
   const delInv = useAction((id: string) => db.remove('counterparty_invoices', id), { invalidate: ['counterparty_invoices'] });
   const edit = can('cashbox.edit', branch.id);

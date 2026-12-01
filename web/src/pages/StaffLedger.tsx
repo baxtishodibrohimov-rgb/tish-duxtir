@@ -4,7 +4,7 @@ import { Download, Link2, Plus, UserRound, Wallet, X } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList } from '@/lib/hooks';
-import { dmy, dmyhm, isoDate, money } from '@/lib/format';
+import { dmy, dmyhm, isoDate, money, movedAt } from '@/lib/format';
 import { downloadXlsx, fileSafe, type XCell } from '@/lib/xlsx';
 import type { Cashbox } from '@/lib/types';
 import { TelegramLink } from '@/components/TelegramLink';
@@ -105,7 +105,7 @@ export function StaffProfile({ id, kind, onBack }: { id: string; kind: StaffKind
   const save = useAction(() => {
     const amount = Math.round(Number(pay!.amt) || 0);
     if (amount <= 0) throw new Error('Summani kiriting');
-    return db.insert('money_moves', { kind: 'expense', cashbox_id: pay!.box || boxes.data?.[0]?.id, amount, counterparty_id: id, note: pay!.note.trim() || 'Ish haqi', moved_at: new Date(pay!.date + 'T12:00:00').toISOString() });
+    return db.insert('money_moves', { kind: 'expense', cashbox_id: pay!.box || boxes.data?.[0]?.id, amount, counterparty_id: id, note: pay!.note.trim() || 'Ish haqi', moved_at: movedAt(pay!.date) });
   }, { invalidate: ['ledger', 'money_moves', 'cash'], success: 'Pul berildi', onDone: () => setPay(null) });
   const link = useAction((uid: string) => db.update('counterparties', id, { member_user_id: uid || null }), { invalidate: ['ledger', 'counterparties'], success: 'Saqlandi' });
   const d = q.data;
