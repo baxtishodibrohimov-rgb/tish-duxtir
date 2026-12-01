@@ -118,12 +118,13 @@ export function VisitModal({ branch, rooms, visit, patient: initPatient, init, o
   const clampSet = (fn: (n: number) => void) => (n: number) => fn(Math.max(0, Math.min(24 * 60 - 5, n)));
   const setFromKeep = clampSet((n) => { setTo(n + dur); setFrom(n); });
 
+  // Telefonda — butun ekran (tepada sarlavha, o'rtasi suriladi, pastda tugmalar doim ko'rinadi); kattaroq ekranda — oyna.
   return (
-    <div className="fixed inset-0 z-[90] grid place-items-center overflow-y-auto bg-[rgba(7,18,30,.45)] p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div role="dialog" aria-modal="true" aria-labelledby="vmT" className="max-h-[calc(100vh-32px)] w-[690px] max-w-full overflow-y-auto rounded-md bg-white text-sm shadow-[0_24px_48px_-12px_rgba(7,18,30,.35)]">
-        <div className="flex items-center gap-3.5 border-b border-line py-4 pr-5 pl-7">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-[rgba(7,18,30,.45)] sm:p-3" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div role="dialog" aria-modal="true" aria-labelledby="vmT" className="flex h-[100dvh] w-full flex-col overflow-hidden bg-white text-sm shadow-[0_24px_48px_-12px_rgba(7,18,30,.35)] sm:h-auto sm:max-h-[calc(100vh-32px)] sm:max-w-[690px] sm:rounded-md">
+        <div className="flex flex-none items-center gap-2.5 border-b border-line py-3 pr-3 pl-4 sm:gap-3.5 sm:py-4 sm:pr-5 sm:pl-7">
           <CalendarPlus size={24} className="text-primary" />
-          <h2 id="vmT" className="m-0 flex-1 text-xl font-medium">{visit ? 'Qabul' : 'Yangi qabul'}</h2>
+          <h2 id="vmT" className="m-0 min-w-0 flex-1 truncate text-lg font-medium sm:text-xl">{visit ? 'Qabul' : 'Yangi qabul'}</h2>
           <div className="relative">
             <button type="button" onClick={() => setMenu(menu === 'mood' ? null : 'mood')} aria-label="Bemor belgisi" title="Bemor belgisi (kartochkada ko‘rinadi)"
               className="h-9 w-9 rounded-full border-[1.5px] border-sub bg-white text-lg leading-none">{mood || '🙂'}</button>
@@ -149,7 +150,7 @@ export function VisitModal({ branch, rooms, visit, patient: initPatient, init, o
           </div>
         </div>
 
-        <div className="flex flex-col gap-[18px] px-5 pt-5 pb-6">
+        <div className="flex min-h-0 flex-1 flex-col gap-[18px] overflow-y-auto px-4 pt-4 pb-6 sm:px-5 sm:pt-5">
           <LRow label="Bemor" req htmlFor="vmPat" top>
             {!patient ? (
               <div className="relative flex">
@@ -200,7 +201,7 @@ export function VisitModal({ branch, rooms, visit, patient: initPatient, init, o
           </LRow>
           <LRow label="Qabul sanasi" req htmlFor="vmDay">
             <div className="relative flex">
-              <select id="vmDay" value={date} onChange={(e) => setDate(e.target.value)} className={cx(FIELD, '!w-[260px] rounded-r-none')}>
+              <select id="vmDay" value={date} onChange={(e) => setDate(e.target.value)} className={cx(FIELD, 'min-w-0 flex-1 rounded-r-none sm:!w-[260px] sm:flex-none')}>
                 {dayOpts.map((d) => <option key={d} value={d}>{dmy(d)} — {WD_LOWER[parseDate(d).getDay()]}</option>)}
               </select>
               <button type="button" onClick={() => setMenu(menu === 'cal' ? null : 'cal')} aria-label="Kalendarni ochish" aria-expanded={menu === 'cal'}
@@ -215,7 +216,7 @@ export function VisitModal({ branch, rooms, visit, patient: initPatient, init, o
                 {stepper(from, setFromKeep, 'Boshlanish')}
                 <span className="w-12 text-center text-faint">gacha</span>
                 {stepper(to, clampSet(setTo), 'Tugash')}
-                <span className="ml-[18px] text-faint">{durLabel}</span>
+                <span className="ml-2 text-faint sm:ml-[18px]">{durLabel}</span>
               </div>
               <div role="group" aria-label="Davomiylik, daqiqa" className="flex flex-wrap gap-1">
                 {CHIPS.map((m) => (
@@ -257,7 +258,7 @@ export function VisitModal({ branch, rooms, visit, patient: initPatient, init, o
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 pt-[18px] pb-5">
+        <div className="flex flex-none flex-wrap items-center gap-2 border-t border-line bg-white px-4 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5 sm:pt-[18px] sm:pb-5">
           <Button onClick={onClose}>Bekor qilish</Button>
           {visit && canEdit && <>
             {onCopy && <Button title="Nusxalab, jadvalda o‘ng tugma → «Qo‘yish»" onClick={() => { onCopy(visit); onClose(); }}>Nusxalash</Button>}
