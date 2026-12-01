@@ -393,8 +393,13 @@ function VisitPopover({ v, p, bal, top, right, onClose, onEdit, onCopy, onWorks 
 
   return (
     <div role="dialog" aria-label="Bemor ma’lumotlari" onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
-      style={{ top }} className={cx('absolute z-30 box-border flex w-[420px] cursor-default flex-col gap-2.5 rounded-lg border border-line bg-white p-3 text-[13px] leading-snug text-fg shadow-[0_8px_24px_rgba(7,18,30,.18)]',
-        right ? 'right-[calc(100%+6px)]' : 'left-[calc(100%+6px)]')}>
+      style={{ '--pt': `${top}px` } as React.CSSProperties}
+      // Telefonda — ekran pastidan chiqadigan to'liq kenglikdagi panel; kattaroq ekranda — kartochka yonida.
+      className={cx('box-border flex cursor-default flex-col gap-2.5 bg-white p-3 text-[13px] leading-snug text-fg',
+        'fixed inset-x-0 bottom-[calc(60px+env(safe-area-inset-bottom))] z-[45] max-h-[70dvh] overflow-y-auto rounded-t-2xl border-t border-line px-4 pt-4 shadow-[0_-12px_32px_rgba(7,18,30,.22)]',
+        'md:absolute md:inset-x-auto md:bottom-auto md:top-(--pt) md:z-30 md:max-h-none md:w-[420px] md:overflow-visible md:rounded-lg md:border md:p-3 md:shadow-[0_8px_24px_rgba(7,18,30,.18)]',
+        right ? 'md:right-[calc(100%+6px)]' : 'md:left-[calc(100%+6px)]')}>
+      <div className="-mt-1 mb-1 flex items-center justify-center md:hidden"><span className="h-1.5 w-10 rounded-full bg-[#cfd8de]" /></div>
       <div className="flex gap-3">
         <span className="grid h-[72px] w-[72px] flex-none place-items-center rounded-md text-2xl font-semibold" style={{ background: `${color}22`, color }}>{initials(p.full_name)}</span>
         <div className="flex min-w-0 flex-1 flex-col justify-end gap-0.5">
