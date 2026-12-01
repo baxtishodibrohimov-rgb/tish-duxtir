@@ -5,7 +5,7 @@ import { downloadXlsx, fileSafe, type XCell, type XSheet } from '@/lib/xlsx';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
-import { addDays, dmy, dmyhm, hm, initials, isoDate, money, som } from '@/lib/format';
+import { addDays, dmy, dmyhm, hm, initials, isoDate, money, movedAt, som } from '@/lib/format';
 import { useQueryParam, useTitle } from '@/lib/router';
 import type { Cashbox as Box, Counterparty, ExpenseCategory, MoneyMove, Patient } from '@/lib/types';
 import { CounterpartyForm, CpTypesModal, useCpTypes } from '@/components/CounterpartyForm';
@@ -536,27 +536,33 @@ function MoveModal({ kind, onClose }: { kind: MoneyMove['kind']; onClose: () => 
   const [cp, setCp] = useState('');
   const [note, setNote] = useState('');
   const [newCat, setNewCat] = useState('');
+  const [date, setDate] = useState(() => today());
   const doctors = members.filter((m) => ['doctor', 'owner'].includes(m.role));
   const cb = box || boxes.data?.[0]?.id || '';
   const save = useAction(async () => {
     if (!(Number(amount) > 0)) throw new Error('Summani kiriting');
+    if (!date || date > today()) throw new Error('Sana noto‘g‘ri');
     let category = cat;
     if (kind === 'expense' && newCat.trim()) category = (await db.insert<ExpenseCategory>('expense_categories', { name: newCat.trim() })).id;
     return db.insert('money_moves', {
-      kind, cashbox_id: cb, amount: Math.round(Number(amount)), note,
+      kind, cashbox_id: cb, amount: Math.round(Number(amount)), note, moved_at: movedAt(date),
       to_cashbox_id: kind === 'transfer' ? to : null,
       patient_id: kind === 'income' ? patient?.id ?? null : null,
       doctor_id: kind === 'income' ? doctor || null : null,
       category_id: kind === 'expense' ? category || null : null,
       counterparty_id: kind === 'expense' ? cp || null : null,
     });
-  }, { invalidate: ['money_moves', 'cash', 'expense_categories', 'patients'], success: 'Saqlandi', onDone: onClose });
+  }, { invalidate: ['money_moves', 'cash', 'expense_categories', 'patients', 'ledger'], success: 'Saqlandi', onDone: onClose });
   const title = kind === 'income' ? 'Kirim' : kind === 'expense' ? 'Xarajat' : 'Kassadan kassaga o‘tkazish';
 
   return (
     <Modal open onClose={onClose} title={title} width={500}
       footer={<><Button onClick={onClose}>Bekor qilish</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate(undefined)}>Saqlash</Button></>}>
       <div className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Sana" className="w-[170px]">{(id) => <Input id={id} type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />}</Field>
+          {date !== today() && <span className="pb-2 text-xs text-warn">{dmy(date)} sanasi bilan yoziladi</span>}
+        </div>
         <div className="grid grid-cols-2 gap-3">
           <Field label={kind === 'transfer' ? 'Qaysi kassadan' : 'Kassa'}>{(id) => (
             <Select id={id} value={cb} onChange={(e) => setBox(e.target.value)}>{(boxes.data ?? []).map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>)}

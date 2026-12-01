@@ -68,3 +68,6 @@ export const phoneShow = (p: string | null | undefined) => (p ? phoneMask(phoneD
 export function fold(s: string | null | undefined) {
   return (s ?? '').toLowerCase().replace(/[‘’ʻʼ`´]/g, "'");
 }
+
+/** To'lov vaqti: bugun tanlansa — hozirgi vaqt, o'tgan kun tanlansa — o'sha kun 12:00. */
+export const movedAt = (date: string) => (date === isoDate(new Date()) ? new Date().toISOString() : new Date(`${date}T12:00:00`).toISOString());

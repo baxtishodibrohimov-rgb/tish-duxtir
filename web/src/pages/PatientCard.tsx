@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
-import { ageOf, dmy, dmyhm, hm, initials, isoDate, money, phoneShow, som, MONTHS, WD_SHORT } from '@/lib/format';
+import { ageOf, dmy, dmyhm, hm, initials, isoDate, money, movedAt, phoneShow, som, MONTHS, WD_SHORT } from '@/lib/format';
 import { Link, navigate, useLocation, useQueryParam, useTitle } from '@/lib/router';
 import { VISIT_STATUS } from '@/lib/visit';
 import type { Act, ActItem, Cashbox, Patient, PriceCategory, PriceItem, RecordFile, Reminder, Room, Visit, Warehouse } from '@/lib/types';
@@ -675,17 +675,23 @@ export function PaymentModal({ patient, actId, refund, defaultAmount, doctorId, 
   const [box, setBox] = useState('');
   const [amount, setAmount] = useState(defaultAmount ? String(defaultAmount) : '');
   const [note, setNote] = useState('');
+  const [date, setDate] = useState(() => isoDate(new Date()));
   const save = useAction(() => {
     const cb = box || boxes.data?.[0]?.id;
+    if (!date || date > isoDate(new Date())) throw new Error('Sana noto‘g‘ri');
     if (!cb) throw new Error('Kassa yo‘q');
     if (!(Number(amount) > 0)) throw new Error('Summani kiriting');
-    return db.insert('money_moves', { kind: refund ? 'refund' : 'income', cashbox_id: cb, amount: Math.round(Number(amount)), patient_id: patient.id, act_id: actId ?? null, doctor_id: doc || null, note });
-  }, { invalidate: ['money_moves', 'patients', 'cash'], success: refund ? 'Pul qaytarildi' : 'To‘lov qabul qilindi', onDone: onClose });
+    return db.insert('money_moves', { kind: refund ? 'refund' : 'income', cashbox_id: cb, amount: Math.round(Number(amount)), patient_id: patient.id, act_id: actId ?? null, doctor_id: doc || null, note, moved_at: movedAt(date) });
+  }, { invalidate: ['money_moves', 'patients', 'cash', 'ledger'], success: refund ? 'Pul qaytarildi' : 'To‘lov qabul qilindi', onDone: onClose });
   return (
     <Modal open onClose={onClose} title={refund ? 'Pulni qaytarish' : 'To‘lov qabul qilish'} width={440}
       footer={<><Button onClick={onClose}>Bekor qilish</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate(undefined)}>Saqlash</Button></>}>
       <div className="flex flex-col gap-3">
-        <div className="text-sm"><span className="text-sub">Bemor:</span> <b className="font-medium">{patient.full_name}</b></div>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Sana" className="w-[170px]">{(id) => <Input id={id} type="date" value={date} max={isoDate(new Date())} onChange={(e) => setDate(e.target.value)} />}</Field>
+          <div className="pb-2 text-sm"><span className="text-sub">Bemor:</span> <b className="font-medium">{patient.full_name}</b></div>
+        </div>
+        {date !== isoDate(new Date()) && <span className="-mt-1.5 text-xs text-warn">To‘lov {dmy(date)} sanasi bilan yoziladi</span>}
         <div className="flex flex-wrap gap-1.5">
           {(boxes.data ?? []).map((b) => (
             <button key={b.id} type="button" onClick={() => setBox(b.id)} aria-pressed={(box || boxes.data?.[0]?.id) === b.id}
