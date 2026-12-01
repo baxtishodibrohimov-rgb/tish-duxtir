@@ -73,6 +73,8 @@ export function Schedule() {
 
   // Telefonda (tor ekran) har doim 1 kun: 3 kun sig'maydi, ustunlar juda torayib ketadi.
   const narrow = useMedia('(max-width: 767px)');
+  const [phoneRoomId, setPhoneRoomId0] = useState<string | null>(() => { try { return localStorage.getItem('td-phone-room'); } catch { return null; } });
+  const setPhoneRoomId = (id: string) => { setPhoneRoomId0(id); try { localStorage.setItem('td-phone-room', id); } catch { /* */ } };
   const nDays = narrow ? 1 : view.days;
   const days = useMemo(() => Array.from({ length: nDays }, (_, i) => addDays(start, i)), [start, nDays]);
   const from = new Date(days[0]!.getFullYear(), days[0]!.getMonth(), days[0]!.getDate()).toISOString();
@@ -102,7 +104,12 @@ export function Schedule() {
   const dropWait = useAction((id: string) => db.remove('waiting_list', id), { invalidate: ['waiting_list'] });
 
   const allRooms = rooms.data ?? [];
-  const shownRooms = solo ? allRooms.filter((r) => r.id === solo) : allRooms.filter((r) => !view.hiddenRooms.includes(r.id));
+  const visRooms = allRooms.filter((r) => !view.hiddenRooms.includes(r.id));
+  // Telefonda — bitta kabinet (tepadagi tugmalardan tanlanadi), qolganlari tanlanganda ko'rinadi.
+  const phoneOne = narrow && !solo && visRooms.length > 1;
+  const phoneRoom = visRooms.find((r) => r.id === phoneRoomId) ?? visRooms[0];
+  const shownRooms = solo ? allRooms.filter((r) => r.id === solo) : phoneOne ? [phoneRoom!] : visRooms;
+  const firstRoomId = solo ? null : visRooms[0]?.id ?? null;   // xonasiz qabullar birinchi kabinetda ko'rinadi
   const cols: (Room | null)[] = shownRooms.length ? shownRooms : [null];
   const startMin = toMin(branch.work_start), endMin = toMin(branch.work_end);
   const slots = Array.from({ length: Math.ceil((endMin - startMin) / 30) }, (_, i) => startMin + i * 30);
@@ -180,6 +187,16 @@ export function Schedule() {
                       {dayLabel(d)}
                     </button>
                   </div>
+                  {phoneOne ? (
+                    <div role="tablist" aria-label="Kabinet" className="flex gap-1 overflow-x-auto border-t border-line bg-white px-1.5 py-1.5 [scrollbar-width:none]">
+                      {visRooms.map((r) => (
+                        <button key={r.id} type="button" role="tab" aria-selected={r.id === phoneRoom?.id} onClick={() => setPhoneRoomId(r.id)}
+                          className={cx('h-9 flex-1 flex-none rounded-lg px-3 text-sm whitespace-nowrap', r.id === phoneRoom?.id ? 'bg-primary font-semibold text-white' : 'bg-muted text-[#3d4858]')}>
+                          {r.name}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
                   <div className="flex border-t border-line bg-white">
                     {cols.map((r, ci) => (
                       <div key={ci} onDoubleClick={() => r && setSolo(solo ? null : r.id)} title="Ikki marta bosing — faqat shu kabinet (yana ikki marta — hammasi)"
@@ -188,6 +205,7 @@ export function Schedule() {
                       </div>
                     ))}
                   </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -205,7 +223,7 @@ export function Schedule() {
                   <div key={di} className="relative flex min-w-0 flex-1 border-r-2 border-[#c9d2d9] last:border-r-0">
                     {cols.map((r, ci) => {
                       const rid = r?.id ?? null;
-                      const inCol = <T extends { room_id: string | null }>(x: T) => cols.length === 1 && !solo ? true : x.room_id === rid || (!x.room_id && ci === 0 && !solo);
+                      const inCol = <T extends { room_id: string | null }>(x: T) => rid === null ? true : x.room_id === rid || (!x.room_id && rid === firstRoomId);
                       const dayVisits = showVisits ? (visits.data ?? []).filter((v) => sameDay(new Date(v.starts_at), d) && inCol(v) && v.status !== 'cancelled' && (!effDoc || v.doctor_id === effDoc)) : [];
                       const dayRes = showVisits ? (reservations.data ?? []).filter((x) => sameDay(new Date(x.starts_at), d) && inCol(x)) : [];
                       const dayShifts = !showVisits ? (shifts.data ?? []).filter((s) => s.shift_date === dayIso && inCol(s) && SHIFT_ROLES[view.tab].includes(mById.get(s.member_id)?.role ?? 'owner')) : [];
