@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowDownLeft, ArrowUpRight, ArrowLeftRight, Plus, Banknote, CreditCard, Smartphone, Landmark, Pencil, Trash2, Settings as Gear, WalletCards, ListChecks, Users, TrendingDown, X, UserRound, Download, Wallet, ChevronDown, ChevronRight, ChevronLeft, CalendarDays, Stethoscope, Lock } from 'lucide-react';
 import { downloadXlsx, fileSafe, type XCell, type XSheet } from '@/lib/xlsx';
@@ -120,7 +120,10 @@ export function Cashbox() {
   useTitle('Kassa');
   const [sub, setSub] = useQueryParam<Sub>('tab', 'boxes');
   const [period, setPeriod] = useState<Period>({ from: today(), to: today() });
-  const [boxPeriod, setBoxPeriod] = useState<Period>({ from: today(), to: today() }); // har ochilganda — bugun
+  // har ochilganda — bugun; qo'ng'iroqchadagi "kassa yopilmagan" eslatmasidan ?date=... bilan o'sha kun ochiladi
+  const [dateParam] = useQueryParam<string>('date', '');
+  const [boxPeriod, setBoxPeriod] = useState<Period>(() => (/^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? { from: dateParam, to: dateParam } : { from: today(), to: today() }));
+  useEffect(() => { if (/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) { setBoxPeriod({ from: dateParam, to: dateParam }); setSub('boxes'); } }, [dateParam]); // eslint-disable-line react-hooks/exhaustive-deps
   const [op, setOp] = useState<MoneyMove['kind'] | null>(null);
   const [gear, setGear] = useState(false);
   const { can, branch } = useOrg();

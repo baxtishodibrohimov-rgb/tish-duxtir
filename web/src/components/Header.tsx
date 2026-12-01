@@ -261,6 +261,10 @@ function Reminders({ open, onToggle }: { open: boolean; onToggle: () => void }) 
   const labQ = useQuery({ queryKey: ['lab', 'alerts', branch?.id], enabled: !!branch && can('patients.view'), refetchInterval: 60_000,
     queryFn: () => http.get<LabAlert[]>(`/api/lab/alerts?branch_id=${branch!.id}`) });
   const alerts = labQ.data ?? [];
+  // Kassasi yopilmagan o'tgan kunlar (faqat kassa huquqi borlarga).
+  const unclosedQ = useQuery({ queryKey: ['cash', 'unclosed', branch?.id], enabled: !!branch && can('cashbox.edit', branch?.id), refetchInterval: 5 * 60_000,
+    queryFn: () => http.get<{ date: string; ops: number }[]>(`/api/cash/unclosed?branch_id=${branch!.id}`) });
+  const unclosed = unclosedQ.data ?? [];
   const labAct = useAction((a: LabAlert) => a.kind === 'send' ? http.patch(`/api/lab/orders/${a.id}`, { status: 'at_lab' })
     : a.kind === 'ready' ? http.patch(`/api/lab/orders/${a.id}`, { status: 'delivered' }) : http.post(`/api/lab/orders/${a.id}/checked`, {}),
     { invalidate: ['lab'], success: 'Belgilandi' });
@@ -282,11 +286,22 @@ function Reminders({ open, onToggle }: { open: boolean; onToggle: () => void }) 
       <button type="button" onClick={onToggle} aria-haspopup="dialog" aria-expanded={open} aria-label="Eslatmalar" title="Eslatmalar"
         className={cx('relative grid h-10 w-10 md:h-[30px] md:w-[30px] place-items-center rounded-full text-sub hover:bg-muted hover:text-fg', open && 'bg-muted text-fg')}>
         <Bell size={18} />
-        <Count n={open_ + alerts.length} tone="bg-bad" />
+        <Count n={open_ + alerts.length + unclosed.length} tone="bg-bad" />
       </button>
       {open && (
         <div role="dialog" aria-label="Eslatmalar" className={POP}>
-          {alerts.length > 0 && <div className="flex items-center justify-between gap-3"><b className="text-sm font-semibold">🧪 Laboratoriya</b><Link to="/lab" onClick={onToggle} className="text-xs">Hammasi</Link></div>}
+          {unclosed.length > 0 && <>
+            <b className="text-sm font-semibold">🔒 Kassa yopilmagan</b>
+            {unclosed.map((u) => (
+              <div key={u.date} className="flex items-center gap-2 border-t border-muted bg-[#fff7ed] py-2 pl-1">
+                <span className="mt-0.5 h-2 w-2 flex-none rounded-full bg-[#ea580c]" />
+                <span className="flex min-w-0 flex-1 flex-col gap-px"><span className="text-sm"><b className="font-semibold">{dmy(u.date)}</b> — kassa yopilmagan</span>
+                  <span className="text-xs text-sub">{branch?.name} · {u.ops} ta amal</span></span>
+                <Link to={`/cashbox?date=${u.date}`} onClick={onToggle} className="h-8 flex-none rounded-lg bg-[#0f172a] px-2.5 text-[13px] leading-8 font-medium !text-white no-underline">Yopish</Link>
+              </div>
+            ))}
+          </>}
+          {alerts.length > 0 && <div className={cx('flex items-center justify-between gap-3', unclosed.length > 0 && 'border-t border-line pt-2')}><b className="text-sm font-semibold">🧪 Laboratoriya</b><Link to="/lab" onClick={onToggle} className="text-xs">Hammasi</Link></div>}
           {alerts.length > 0 && (
             <div className="flex max-h-[45vh] flex-col overflow-y-auto">
               {alerts.map((a) => {

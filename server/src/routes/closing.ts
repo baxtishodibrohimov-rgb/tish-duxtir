@@ -89,4 +89,19 @@ export async function closingRoutes(app: FastifyInstance) {
       return { ok: true };
     });
   });
+
+  // Qo'ng'iroqcha: kassasi yopilmagan o'tgan kunlar (pul harakati bo'lgan), cash_close_start dan bugungacha (bugun emas).
+  app.get<{ Querystring: Record<string, string> }>('/api/cash/unclosed', async (req) => {
+    const m = requireMember(req);
+    const br = z.string().uuid().parse(req.query.branch_id);
+    if (!can(m, 'cashbox.edit', br)) return [];
+    return tx(m.user_id, (c) => many(c, `
+      select d::date::text as date, count(mm.id)::int ops
+        from orgs o
+        cross join generate_series(o.cash_close_start, (now() at time zone 'Asia/Tashkent')::date - 1, interval '1 day') d
+        join money_moves mm on mm.branch_id = $2 and mm.moved_at >= d::date::timestamp at time zone 'Asia/Tashkent'
+                            and mm.moved_at < (d::date + 1)::timestamp at time zone 'Asia/Tashkent'
+       where o.id = $1 and not exists (select 1 from cash_closings k where k.branch_id = $2 and k.close_date = d::date)
+       group by d order by d`, [m.org_id, br]));
+  });
 }

@@ -49,7 +49,8 @@ export async function payrollRoutes(app: FastifyInstance) {
     return tx(m.user_id, (c) => many(c, `
       select mm.user_id, mm.full_name, mm.color, mm.role, mm.daily_rate,
              a.id is not null as present, a.confirmed_at is not null as confirmed, a.confirmed_at,
-             coalesce(a.daily_rate, mm.daily_rate) rate, coalesce(a.lunch, mm.lunch) lunch
+             case when a.confirmed_at is not null then a.daily_rate else mm.daily_rate end rate,
+             case when a.confirmed_at is not null then a.lunch else mm.lunch end lunch
         from members mm
         left join staff_attendance a on a.user_id = mm.user_id and a.branch_id = $2 and a.work_date = $3
        where mm.org_id = $1 and mm.is_active and (mm.role = 'assistant' or mm.daily_rate > 0 or a.id is not null)
@@ -85,7 +86,8 @@ export async function payrollRoutes(app: FastifyInstance) {
     if (!can(m, 'cashbox.edit', b.branch_id)) throw forbidden();
     const moves: string[] = [];
     const res = await tx(m.user_id, async (c) => {
-      const rows = await many<any>(c, `select a.id, a.user_id, a.daily_rate, a.lunch, mm.full_name from staff_attendance a
+      // Summa — tasdiqlash paytidagi kunlik va obed (belgi qo'yilgandan keyin o'zgargan bo'lsa ham).
+      const rows = await many<any>(c, `select a.id, a.user_id, mm.daily_rate, mm.lunch, mm.full_name from staff_attendance a
                                           join members mm on mm.user_id = a.user_id and mm.org_id = a.org_id
                                          where a.org_id = $1 and a.branch_id = $2 and a.work_date = $3 and a.confirmed_at is null`, [m.org_id, b.branch_id, b.date]);
       if (!rows.length) throw bad('Tasdiqlanadigan belgi yo‘q');
@@ -109,7 +111,7 @@ export async function payrollRoutes(app: FastifyInstance) {
             [m.org_id, box.id, amount, cp.id, cat.id, `Kunlik ${Number(r.daily_rate).toLocaleString('ru-RU')} + obed ${Number(r.lunch).toLocaleString('ru-RU')} · ${b.date.split('-').reverse().join('.')}`, at, m.user_id]);
           moveId = mv.id; total += amount; moves.push(mv.id);
         }
-        await c.query('update staff_attendance set confirmed_at = now(), confirmed_by = $2, move_id = $3 where id = $1', [r.id, m.user_id, moveId]);
+        await c.query('update staff_attendance set confirmed_at = now(), confirmed_by = $2, move_id = $3, daily_rate = $4, lunch = $5 where id = $1', [r.id, m.user_id, moveId, r.daily_rate, r.lunch]);
       }
       return { count: rows.length, total };
     });
