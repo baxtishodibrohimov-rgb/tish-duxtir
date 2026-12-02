@@ -17,6 +17,8 @@ import { buildXlsx, fileSafe, type XCell, type XSheet } from '../xlsx.js';
 let botUsername: string | null = null;
 export const API = () => `${config.telegramApi}/bot${config.telegramToken}`;
 export const enabled = () => !!config.telegramToken;
+// Botning avvalgi dasturidan qolgan pastdagi tugmalarni olib tashlash.
+const NO_KB = { remove_keyboard: true };
 
 export async function tg<T = any>(method: string, body: Record<string, unknown>): Promise<T> {
   const r = await fetch(`${API()}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -118,7 +120,11 @@ export async function telegramRoutes(app: FastifyInstance) {
     void (async () => {
       try {
         botUsername = (await tg<{ username: string }>('getMe', {})).username;
-        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message', 'channel_post'] });
+        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message', 'channel_post'], drop_pending_updates: true });
+        // Avvalgi dasturdan qolgan menyu ("Dasturni ochish" va boshqalar) — bizning buyruqlar bilan almashtiriladi.
+        await tg('setChatMenuButton', { menu_button: { type: 'commands' } }).catch(() => {});
+        for (const scope of [undefined, { type: 'all_private_chats' }, { type: 'all_group_chats' }]) await tg('deleteMyCommands', scope ? { scope } : {}).catch(() => {});
+        await tg('setMyCommands', { commands: [{ command: 'hisobot', description: 'Joriy hisobot: hisoblangan, berilgan, qarz' }, { command: 'start', description: 'Boshlash' }] }).catch(() => {});
         app.log.info(`Telegram bot @${botUsername} ulandi`);
       } catch (e) { app.log.error(e, 'Telegram botni ulab bo‘lmadi'); }
     })();
@@ -183,14 +189,14 @@ export async function telegramRoutes(app: FastifyInstance) {
     try {
       if (text.startsWith('/start')) {
         const code = text.split(/\s+/)[1];
-        if (!code) { await tg('sendMessage', { chat_id: chat, text: 'Assalomu alaykum! Ulanish uchun klinikadan berilgan havolani bosing.\n/hisobot — joriy hisobot' }); return { ok: true }; }
+        if (!code) { await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: 'Assalomu alaykum! Ulanish uchun klinikadan berilgan havolani bosing.\n/hisobot — joriy hisobot' }); return { ok: true }; }
         const r = await tx(null, async (c) => {
           const l = await one<any>(c, 'delete from tg_link_codes where code = $1 and expires_at > now() returning org_id, counterparty_id', [code]);
           if (!l) return null;
           const name = mm.from?.username ? `@${mm.from.username}` : mm.from?.first_name ?? null;
           return one<any>(c, 'update counterparties set telegram_chat_id = $2, telegram_name = $3 where id = $1 returning name', [l.counterparty_id, chat, name]);
         });
-        await tg('sendMessage', { chat_id: chat, text: r ? `✅ Ulandingiz: ${r.name}\nEndi sizga pul berilganda shu yerga hisobot keladi.\n/hisobot — joriy hisobot` : 'Havola eskirgan yoki ishlatilgan. Klinikadan yangisini so‘rang.' });
+        await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: r ? `✅ Ulandingiz: ${r.name}\nEndi sizga pul berilganda shu yerga hisobot keladi.\n/hisobot — joriy hisobot` : 'Havola eskirgan yoki ishlatilgan. Klinikadan yangisini so‘rang.' });
       } else if (text.startsWith('/hisobot')) {
         // Har bir ulangan kontragent va filial bo'yicha hisobot (bo'sh filiallar o'tkazib yuboriladi).
         const reps = await tx(null, async (c) => {
@@ -208,13 +214,13 @@ export async function telegramRoutes(app: FastifyInstance) {
           }
           return out;
         });
-        if (!reps.length) await tg('sendMessage', { chat_id: chat, text: 'Siz hali hech qaysi kontragentga ulanmagansiz yoki hisob yo‘q.' });
+        if (!reps.length) await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: 'Siz hali hech qaysi kontragentga ulanmagansiz yoki hisob yo‘q.' });
         for (const r of reps) {
           if (r.xlsx) await sendDocument(chat, r.filename, r.xlsx, r.text);
-          else await tg('sendMessage', { chat_id: chat, text: r.text });
+          else await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: r.text });
         }
       } else {
-        await tg('sendMessage', { chat_id: chat, text: '/hisobot — joriy hisobot' });
+        await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: 'Bu botda faqat bitta buyruq bor:\n/hisobot — joriy hisobot (qancha hisoblangan, berilgan va qarz)' });
       }
     } catch (e) { req.log.error(e, 'telegram webhook'); }
     return { ok: true };
