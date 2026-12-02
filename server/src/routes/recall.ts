@@ -20,7 +20,10 @@ export async function recallRoutes(app: FastifyInstance) {
                                       from tg_chats c left join tg_bot_users b on b.chat_id = c.chat_id where c.org_id = $1 order by c.recall desc, c.last_in_at desc nulls last`, [m.org_id]);
     const t = await tashkentNow();
     const { rows, tomorrow } = await recallRows(m.org_id, t.d);
-    return { bot: enabled(), owner_linked: !!o?.owner, code: o?.code ?? null, connection: conn, chats, pending: rows.length, tomorrow: tomorrow.length };
+    // Diagnostika: bot biznes akkauntdan umuman xabar olganmi (egasi bog'lanmagan bo'lsa ham).
+    const anyConn = await one<any>(pool, 'select count(*)::int n, max(updated_at) last from tg_business_connections');
+    return { bot: enabled(), owner_linked: !!o?.owner, code: o?.code ?? null, connection: conn, chats, pending: rows.length, tomorrow: tomorrow.length,
+      conn_seen: anyConn?.n ?? 0, owner_id: o?.owner ? String(o.owner) : null };
   });
 
   app.post('/api/recall/code', async (req) => {

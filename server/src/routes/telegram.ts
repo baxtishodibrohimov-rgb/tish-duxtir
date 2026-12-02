@@ -183,7 +183,17 @@ export async function telegramRoutes(app: FastifyInstance) {
     if (body.business_message) {
       // Egasiga xodim yozgan xabar: faqat kim va qachon yoziladi (matn saqlanmaydi) — 24 soatlik oyna va ro'yxat uchun.
       const bm = body.business_message;
-      const conn = await one<any>(pool, 'select owner_user_id from tg_business_connections where id = $1', [bm.business_connection_id]);
+      let conn = await one<any>(pool, 'select owner_user_id from tg_business_connections where id = $1', [bm.business_connection_id]);
+      // Bot biznes akkauntga server yangilanishidan oldin ulangan bo'lsa — ulanishni Telegramdan so'rab olamiz.
+      if (!conn && bm.business_connection_id) {
+        try {
+          const bc = await tg<any>('getBusinessConnection', { business_connection_id: bm.business_connection_id });
+          await pool.query(`insert into tg_business_connections (id, owner_user_id, enabled, can_reply, updated_at) values ($1, $2, $3, $4, now())
+                            on conflict (id) do update set owner_user_id = excluded.owner_user_id, enabled = excluded.enabled, updated_at = now()`,
+            [bc.id, bc.user?.id, bc.is_enabled !== false, bc.can_reply ?? bc.rights?.can_reply ?? true]);
+          conn = { owner_user_id: bc.user?.id };
+        } catch (e) { req.log.error(e, 'getBusinessConnection'); }
+      }
       if (conn && bm.chat?.type === 'private' && bm.from?.id && bm.from.id !== Number(conn.owner_user_id)) {
         const name = [bm.chat.first_name, bm.chat.last_name].filter(Boolean).join(' ') || null;
         await pool.query(`insert into tg_chats (org_id, chat_id, name, username, last_in_at)

@@ -8,7 +8,7 @@ import { dmyhm } from '@/lib/format';
 import { Button, Card, Toggle, cx } from '@/components/ui';
 
 interface Chat { chat_id: string; name: string | null; username: string | null; last_in_at: string | null; recall: boolean; last_error: string | null; last_sent_at: string | null; bot: boolean }
-interface St { bot: boolean; owner_linked: boolean; code: string | null; connection: { id: string; enabled: boolean } | null; chats: Chat[]; pending: number; tomorrow: number }
+interface St { bot: boolean; owner_linked: boolean; code: string | null; connection: { id: string; enabled: boolean } | null; chats: Chat[]; pending: number; tomorrow: number; conn_seen: number }
 
 /** Sozlamalar → Bemor chaqirish: eslatish statusi bor bemorlar haqida xodimlarga Telegram eslatmalari. */
 export function RecallSettings() {
@@ -50,6 +50,8 @@ export function RecallSettings() {
         <div className="flex items-start gap-3">{step(2, !!s.connection?.enabled)}
           <div className="flex flex-1 flex-col gap-1">
             {s.connection?.enabled ? <span className="font-medium text-ok">Bot biznes akkauntga ulangan</span> : <>
+              {s.owner_linked && s.conn_seen > 0 && <span className="text-warn">Bot boshqa Telegram akkauntga ulangan ko‘rinadi. «/biznes» kodini aynan biznes akkaunt (Premium) egasining Telegramidan yuboring.</span>}
+              {s.owner_linked && s.conn_seen === 0 && <span className="text-warn">Server hali biznes ulanishni ko‘rmadi. Ulanishni bir marta o‘chirib qayta yoqing yoki xodimingiz sizga yangi xabar yozsin.</span>}
               <span>BotFather → botingiz → <b>Secretary Mode</b> ni yoqing.</span>
               <span>Telegram → Sozlamalar → <b>Telegram для бизнеса → Автоматизация чатов</b> → botning <b>@username</b>ini yozing.</span>
             </>}
