@@ -12,3 +12,4 @@ $P -d "$DB" -f tests/lab_test.sql 2>&1 | grep -E 'OK:|ERROR'
 $P -d "$DB" -f tests/doctor_share_test.sql 2>&1 | grep -E "OK:|ERROR"
 $P -d "$DB" -f tests/payment_share_test.sql 2>&1 | grep -E "OK:|ERROR"
 $P -d "$DB" -f tests/cash_close_test.sql 2>&1 | grep -E "OK:|ERROR"
+$P -d "$DB" -f tests/recall_test.sql 2>&1 | grep -E "OK:|ERROR"

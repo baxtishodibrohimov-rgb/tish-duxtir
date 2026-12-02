@@ -120,7 +120,7 @@ export async function telegramRoutes(app: FastifyInstance) {
     void (async () => {
       try {
         botUsername = (await tg<{ username: string }>('getMe', {})).username;
-        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message', 'channel_post'], drop_pending_updates: true });
+        await tg('setWebhook', { url: `${config.publicUrl}/api/telegram/webhook`, secret_token: config.telegramWebhookSecret || undefined, allowed_updates: ['message', 'channel_post', 'business_connection', 'business_message'], drop_pending_updates: true });
         // Avvalgi dasturdan qolgan menyu ("Dasturni ochish" va boshqalar) — bizning buyruqlar bilan almashtiriladi.
         await tg('setChatMenuButton', { menu_button: { type: 'commands' } }).catch(() => {});
         for (const scope of [undefined, { type: 'all_private_chats' }, { type: 'all_group_chats' }]) await tg('deleteMyCommands', scope ? { scope } : {}).catch(() => {});
@@ -171,6 +171,44 @@ export async function telegramRoutes(app: FastifyInstance) {
         text: z.string().optional(),
       }).optional(),
     }).passthrough().safeParse(req.body);
+    const body: any = req.body ?? {};
+    // ---- Biznes akkaunt (egasi "Автоматизация чатов"da botni ulagan) ----
+    if (body.business_connection) {
+      const bc = body.business_connection;
+      await pool.query(`insert into tg_business_connections (id, owner_user_id, enabled, can_reply, updated_at) values ($1, $2, $3, $4, now())
+                        on conflict (id) do update set owner_user_id = excluded.owner_user_id, enabled = excluded.enabled, can_reply = excluded.can_reply, updated_at = now()`,
+        [bc.id, bc.user?.id, bc.is_enabled !== false, bc.can_reply ?? bc.rights?.can_reply ?? true]).catch((e) => req.log.error(e));
+      return { ok: true };
+    }
+    if (body.business_message) {
+      // Egasiga xodim yozgan xabar: faqat kim va qachon yoziladi (matn saqlanmaydi) — 24 soatlik oyna va ro'yxat uchun.
+      const bm = body.business_message;
+      const conn = await one<any>(pool, 'select owner_user_id from tg_business_connections where id = $1', [bm.business_connection_id]);
+      if (conn && bm.chat?.type === 'private' && bm.from?.id && bm.from.id !== Number(conn.owner_user_id)) {
+        const name = [bm.chat.first_name, bm.chat.last_name].filter(Boolean).join(' ') || null;
+        await pool.query(`insert into tg_chats (org_id, chat_id, name, username, last_in_at)
+                          select id, $2, $3, $4, now() from orgs where tg_owner_user_id = $1
+                          on conflict (org_id, chat_id) do update set name = coalesce(excluded.name, tg_chats.name), username = excluded.username, last_in_at = now()`,
+          [conn.owner_user_id, bm.chat.id, name, bm.chat.username ?? null]).catch((e) => req.log.error(e));
+      }
+      return { ok: true };
+    }
+    // Botga shaxsiy yozgan har kim — biznes orqali bormasa, bot orqali yuborish mumkin bo'ladi.
+    if (body.message?.chat?.type === 'private') {
+      const ch = body.message.chat;
+      await pool.query(`insert into tg_bot_users (chat_id, name, last_at) values ($1, $2, now()) on conflict (chat_id) do update set name = excluded.name, last_at = now()`,
+        [ch.id, [ch.first_name, ch.last_name].filter(Boolean).join(' ') || null]).catch(() => {});
+      // Egasini bog'lash: "/biznes <kod>" (kod — Sozlamalar → Bemor chaqirish)
+      const tx_ = String(body.message.text ?? '').trim();
+      if (tx_.startsWith('/biznes')) {
+        const code = tx_.split(/\s+/)[1] ?? '';
+        const org = code ? await one<any>(pool, 'update orgs set tg_owner_user_id = $2, tg_biz_code = null where tg_biz_code = $1 returning name', [code, body.message.from?.id ?? ch.id]) : null;
+        await tg('sendMessage', { chat_id: ch.id, reply_markup: NO_KB, text: org
+          ? `✅ Siz «${org.name}» biznes akkaunt egasi sifatida bog‘landingiz.\nEndi Telegram → Sozlamalar → Telegram для бизнеса → Автоматизация чатов bo‘limida shu botni ulang.`
+          : 'Kod noto‘g‘ri yoki eskirgan. Dasturda Sozlamalar → Bemor chaqirish bo‘limidan yangi kod oling.' }).catch(() => {});
+        return { ok: true };
+      }
+    }
     // Yopiq kanalni arxiv sifatida ulash: kanalga "/arxiv <kod>" yoziladi (bot kanalda administrator bo'lishi kerak).
     const cpost = (req.body as any)?.channel_post;
     if (cpost?.chat?.id && typeof cpost.text === 'string' && cpost.text.trim().startsWith('/arxiv')) {

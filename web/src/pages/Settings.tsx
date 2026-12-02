@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
+import { BellRing, Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
 import { CAT_ICONS, CatIconSvg } from '@/components/WorksWizard';
 import { WorkMaterials } from '@/components/WorkMaterials';
+import { RecallSettings } from './RecallSettings';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useOrg, ROLE_LABEL, ALL_PERMS, roleDefault } from '@/lib/auth';
@@ -12,7 +13,7 @@ import { useQueryParam, useTitle } from '@/lib/router';
 import type { Brand, Branch, CalcCard, CatIcon, WorkMatGroup, Member, PatientStatus, Perm, PriceCategory, PriceItem, Product, Role, Room } from '@/lib/types';
 import { Badge, Button, Card, Confirm, Empty, Field, Input, Modal, PageLoader, Select, Switch, Toggle, cx } from '@/components/ui';
 
-type Tab = 'profile' | 'clinic' | 'staff' | 'schedule' | 'price' | 'works' | 'salary' | 'statuses' | 'dicts';
+type Tab = 'profile' | 'clinic' | 'staff' | 'schedule' | 'price' | 'works' | 'salary' | 'statuses' | 'recall' | 'dicts';
 
 export function Settings() {
   useTitle('Sozlamalar');
@@ -26,6 +27,7 @@ export function Settings() {
     { key: 'works', label: 'Bajarilgan ish', icon: ToothIcon, show: can('settings.edit') || can('warehouse.admin') },
     { key: 'salary', label: 'Maosh', icon: Banknote, show: can('staff.manage') },
     { key: 'statuses', label: 'Bemor statuslari', icon: Tag, show: can('settings.edit') },
+    { key: 'recall', label: 'Bemor chaqirish', icon: BellRing, show: can('settings.edit') },
     { key: 'dicts', label: 'Ma’lumotnomalar', icon: BookOpen, show: can('settings.edit') || can('cashbox.edit') },
   ];
   const [tab0, setTab] = useQueryParam<Tab>('tab', 'profile');
@@ -51,6 +53,7 @@ export function Settings() {
       {cur === 'works' && <Works />}
       {cur === 'salary' && <Salary />}
       {cur === 'statuses' && <Statuses />}
+      {cur === 'recall' && <RecallSettings />}
       {cur === 'dicts' && <Dicts />}
     </div>
   );

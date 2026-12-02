@@ -20,6 +20,8 @@ import { payrollRoutes } from './routes/payroll.js';
 import { telegramRoutes } from './routes/telegram.js';
 import { archiveRoutes } from './routes/archive.js';
 import { closingRoutes } from './routes/closing.js';
+import { recallRoutes } from './routes/recall.js';
+import { startRecallScheduler } from './recall.js';
 import { startArchiveScheduler } from './archive.js';
 import { HttpError, pgMessage } from './errors.js';
 import { pool } from './db.js';
@@ -84,6 +86,8 @@ export async function buildApp() {
   await telegramRoutes(app);
   await archiveRoutes(app);
   await closingRoutes(app);
+  await recallRoutes(app);
+  startRecallScheduler(app.log);
   startArchiveScheduler(app.log);
 
   return app;
