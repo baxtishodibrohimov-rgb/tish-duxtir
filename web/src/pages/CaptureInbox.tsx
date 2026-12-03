@@ -13,7 +13,7 @@ import { Button, Card, Confirm, Empty, Modal, PageLoader, cx } from '@/component
 
 interface Item {
   id: string; kind: 'xray' | 'image' | 'file'; name: string | null; mime: string | null; taken_at: string; received_at: string;
-  label: string | null; agent: string | null; suggest_id: string | null; suggest_name: string | null; suggest_card: string | null;
+  label: string | null; grp: string | null; agent_id: string | null; agent: string | null; suggest_id: string | null; suggest_name: string | null; suggest_card: string | null;
 }
 
 const GAP = 10 * 60_000;   // 10 daqiqadan ortiq tanaffus — yangi guruh
@@ -24,14 +24,18 @@ export function CaptureInbox() {
   const { branch, can } = useOrg();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['capture', 'inbox', branch.id], queryFn: () => http.get<Item[]>(`/api/capture/inbox?branch=${branch.id}`), refetchInterval: 30000 });
+  // Guruhlar: rentgen dasturidagi bemor papkasi bo'yicha (Handy), qolganlari — vaqt bo'yicha (10 daqiqadan ortiq tanaffus — yangi guruh).
   const groups = useMemo(() => {
     const rows = [...(q.data ?? [])].sort((a, b) => +new Date(a.taken_at) - +new Date(b.taken_at));
-    const out: Item[][] = [];
+    const byFolder = new Map<string, Item[]>();
+    const byTime: Item[][] = [];
     for (const r of rows) {
-      const last = out[out.length - 1];
-      if (last && +new Date(r.taken_at) - +new Date(last[last.length - 1]!.taken_at) <= GAP) last.push(r); else out.push([r]);
+      if (r.grp) { const k = `${r.agent_id}|${r.grp}`; byFolder.set(k, [...(byFolder.get(k) ?? []), r]); continue; }
+      const last = byTime[byTime.length - 1];
+      if (last && +new Date(r.taken_at) - +new Date(last[last.length - 1]!.taken_at) <= GAP) last.push(r); else byTime.push([r]);
     }
-    return out.reverse();
+    const last = (g: Item[]) => +new Date(g[g.length - 1]!.taken_at);
+    return [...byFolder.values(), ...byTime].sort((a, b) => last(b) - last(a));
   }, [q.data]);
   const done = () => { void qc.invalidateQueries({ queryKey: ['capture'] }); void qc.invalidateQueries({ queryKey: ['record_files'] }); };
 
@@ -40,8 +44,8 @@ export function CaptureInbox() {
     <div className="flex flex-col gap-4 p-3 sm:p-6">
       <div className="flex flex-col gap-1">
         <h1 className="m-0 flex items-center gap-2 text-2xl font-semibold"><Images size={24} className="text-primary" />Kelgan rasmlar</h1>
-        <p className="m-0 text-sm text-sub">«Rasm olish» bosilmagan yoki internet yo‘q paytda olingan rentgen va fotolar. Ular vaqt bo‘yicha guruhlangan —
-          guruhni bir bosishda bemorga biriktiring. Taklif — o‘sha vaqtda jadvalda qabulda bo‘lgan bemor.</p>
+        <p className="m-0 text-sm text-sub">Rentgen va foto kompyuterdagi agentdan shu yerga tushadi. Rentgenlar rentgen dasturidagi bemor papkasi bo‘yicha,
+          fotolar vaqt bo‘yicha guruhlangan — guruhni bir bosishda bemorga biriktiring. Taklif — o‘sha vaqtda jadvalda qabulda bo‘lgan bemor.</p>
       </div>
       {groups.length === 0 && <Card><Empty icon={<Check size={28} />}>Hamma rasmlar bemorlarga biriktirilgan</Empty></Card>}
       {groups.map((g) => <Group key={g[0]!.id} items={g} canEdit={can('patients.edit')} onDone={done} />)}
@@ -72,8 +76,9 @@ function Group({ items, canEdit, onDone }: { items: Item[]; canEdit: boolean; on
   return (
     <Card className="flex flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="font-semibold">{dmy(first.taken_at)} · {hm(first.taken_at)}{items.length > 1 && hm(last.taken_at) !== hm(first.taken_at) ? `–${hm(last.taken_at)}` : ''}</span>
-        <span className="text-sm text-sub">{[nx && `${nx} rentgen`, nf && `${nf} foto`].filter(Boolean).join(', ')}</span>
+        <span className="font-semibold">{dmy(first.taken_at) !== dmy(last.taken_at) ? `${dmy(first.taken_at)} – ${dmy(last.taken_at)}`
+          : `${dmy(first.taken_at)} · ${hm(first.taken_at)}${items.length > 1 && hm(last.taken_at) !== hm(first.taken_at) ? `–${hm(last.taken_at)}` : ''}`}</span>
+        <span className="text-sm text-sub">{[nx && `${nx} rentgen`, nf && `${nf} foto`].filter(Boolean).join(', ')}{first.grp ? ` · papka ${first.grp}` : ''}{first.agent ? ` · ${first.agent}` : ''}</span>
         {labels.map((l) => <span key={l} className="rounded bg-warn-soft px-2 py-0.5 text-sm text-[#7c2d12]">{l!.startsWith('Handy: ') ? `Handy’da: ${l!.slice(7)}` : `Agentda yozilgan: ${l}`}</span>)}
         <span className="flex-1" />
         <button type="button" className="text-sm text-primary" onClick={() => setSel(sel.size === items.length ? new Set() : new Set(items.map((i) => i.id)))}>

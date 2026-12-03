@@ -88,7 +88,7 @@ export async function captureRoutes(app: FastifyInstance) {
     return { patients, visits, server_time: new Date().toISOString() };
   });
 
-  // Fayl yuklash. Maydonlar (fayldan OLDIN): kind (xray|image), taken_at (ISO), patient_id?, label?, name?
+  // Fayl yuklash. Maydonlar (fayldan OLDIN): kind (xray|image), taken_at (ISO), patient_id?, label?, group?, name?
   app.post('/api/agent/upload', async (req) => {
     const a = await requireAgent(req);
     const part = await req.file();
@@ -102,6 +102,7 @@ export async function captureRoutes(app: FastifyInstance) {
     let taken = f('taken_at') ? new Date(f('taken_at')!) : new Date();
     if (Number.isNaN(+taken) || +taken > Date.now() + 5 * 60_000 || +taken < Date.now() - 400 * 86400_000) taken = new Date();
     const label = f('label')?.slice(0, 200) ?? null;
+    const grp = f('group')?.slice(0, 200) ?? null;   // rentgen dasturidagi bemor papkasi (Handy: "30/31")
 
     const rel = path.join(a.org_id, `${crypto.randomUUID()}${ext || '.jpg'}`);
     const abs = path.join(config.filesDir, rel);
@@ -134,8 +135,8 @@ export async function captureRoutes(app: FastifyInstance) {
           if (s) { patientId = s.patient_id; by = s.started_by; sessionId = s.id; }
         }
         if (!patientId) {
-          await c.query(`insert into capture_inbox (org_id, branch_id, agent_id, kind, storage_path, name, mime, size_bytes, taken_at, sha256, label)
-                         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, [a.org_id, a.branch_id, a.id, kind, rel, origName, mime, size, taken, hash, label]);
+          await c.query(`insert into capture_inbox (org_id, branch_id, agent_id, kind, storage_path, name, mime, size_bytes, taken_at, sha256, label, grp)
+                         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, [a.org_id, a.branch_id, a.id, kind, rel, origName, mime, size, taken, hash, label, grp]);
           return { status: 'inbox', patient_name: null };
         }
         await c.query(`insert into record_files (org_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, taken_at, sha256, agent_id)
@@ -193,7 +194,7 @@ export async function captureRoutes(app: FastifyInstance) {
     if (!br || !m.branch_ids.includes(br)) throw forbidden();
     // Taklif: rasm olingan vaqtda shu filialda qabulda bo'lgan bemor.
     return many(pool, `
-      select i.id, i.kind, i.name, i.mime, i.size_bytes, i.taken_at, i.received_at, i.label, a.name agent,
+      select i.id, i.kind, i.name, i.mime, i.size_bytes, i.taken_at, i.received_at, i.label, i.grp, i.agent_id, a.name agent,
              sg.patient_id suggest_id, sg.full_name suggest_name, sg.card_number suggest_card
         from capture_inbox i left join capture_agents a on a.id = i.agent_id
         left join lateral (

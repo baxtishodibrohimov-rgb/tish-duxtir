@@ -13,7 +13,6 @@ import { NewPatient } from './NewPatient';
 import { Plans } from '@/components/Plans';
 import { ArchivedTile, HistoryTab } from '@/components/History';
 import { VisitModal } from '@/components/VisitModal';
-import { CaptureButton } from '@/components/CaptureBar';
 import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 export { VISIT_STATUS } from '@/lib/visit';
@@ -73,7 +72,6 @@ export function PatientCard({ id }: { id: string }) {
           <div className="flex flex-wrap items-center gap-2.5 md:justify-end md:gap-3.5">
             {debt > 0 && <Badge tone="red">Qarz: {som(debt)}</Badge>}
             {debt < 0 && <Badge tone="green">Avans: {som(-debt)}</Badge>}
-            <CaptureButton patientId={p.id} />
             {doc && <span title={`Kurator: ${memberName(doc)}`} className="grid h-9 w-9 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: docColor }}>{initials(memberName(doc))}</span>}
             <button type="button" onClick={() => setTab(tab === 'info' ? 'visits' : 'info')} aria-label="Bemor ma‘lumotlari" title="Bemor ma‘lumotlari"
               className={cx('grid h-9 w-9 place-items-center rounded-md text-sub hover:bg-muted', tab === 'info' && 'bg-muted')}><IdCard size={22} /></button>

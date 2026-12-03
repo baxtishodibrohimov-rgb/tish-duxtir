@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Camera, Download, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Camera, KeyRound, Plus, Trash2 } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -28,16 +28,14 @@ export function AgentSettings() {
     <div className="flex max-w-[900px] flex-col gap-4">
       <Card className="flex flex-col gap-2 p-5 text-sm">
         <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><Camera size={18} className="text-primary" />Rentgen va foto avtomatik bemor kartasiga</h2>
-        <p className="m-0 text-sub">Rentgen datchigi va fotoapparat ulangan kompyuterga <b>Tish Duxtir agenti</b> o‘rnatiladi. Bemor kartasida <b>«Rasm olish»</b> bosilgach,
-          shu vaqtdan olingan rentgen va fotolar o‘sha bemorning «Hujjatlar» bo‘limiga o‘zi tushadi. «Rasm olish» bosilmagan bo‘lsa — rasmlar
-          <b> «Kelgan rasmlar»</b> ro‘yxatiga tushadi. Internet bo‘lmasa agent rasmlarni saqlab turadi va keyin yuboradi.</p>
+        <p className="m-0 text-sub">Rentgen datchigi va fotoapparat ulangan kompyuterga <b>Tish Duxtir agenti</b> o‘rnatiladi. Agent rentgen va foto papkalarini
+          kuzatadi va yangi rasmlarni Tish Duxtir'ga yuboradi. Hamma rasm tepadagi <b>bulutcha</b>ga («Kelgan rasmlar») tushadi,
+          u yerdan shifokor bemorga biriktiradi va rasm bemorning «Hujjatlar» bo‘limida paydo bo‘ladi.</p>
         <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">
-          <li>Quyida agent qo‘shing — 6 xonali kod chiqadi.</li>
-          <li>Kompyuterda agentni yuklab oling va ishga tushiring. Ochilgan oynada kodni kiriting.</li>
-          <li>Agent oynasida papkalarni tanlang: Handy dasturi rasm saqlaydigan papka — <b>Rentgen</b>, Canon rasmlari tushadigan papka — <b>Foto</b>.</li>
+          <li>Quyida agent qo‘shing — 6 xonali kod chiqadi (1 kun amal qiladi).</li>
+          <li>Rentgen/kamera kompyuteridagi agent dasturida shu kodni kiriting. Agent alohida o‘rnatiladi.</li>
+          <li>Kelgan rasmlar tepadagi <b>bulutcha</b>da ko‘rinadi — u yerdan bemorlarga biriktiriladi.</li>
         </ol>
-        <a href="/agent/TishDuxtirAgent.exe" download className="mt-1 inline-flex h-9 items-center gap-2 self-start rounded-md bg-primary px-4 text-sm font-medium !text-white no-underline hover:bg-primary-hover">
-          <Download size={16} /> Agentni yuklab olish (Windows 10/11)</a>
       </Card>
 
       <Card className="overflow-x-auto">

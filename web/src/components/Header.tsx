@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Users, Wallet, Package, ChartColumn, Settings, Building2, Check, User, LogOut, UserPlus, Clock3, Bell, X, ChevronDown, Plus, Pencil, FlaskConical } from 'lucide-react';
+import { CalendarDays, Users, Wallet, Package, ChartColumn, Settings, Building2, Check, User, LogOut, UserPlus, Clock3, Bell, X, ChevronDown, Plus, Pencil, FlaskConical, CloudDownload } from 'lucide-react';
 import { Link, navigate, useLocation } from '@/lib/router';
 import { useAuth, ROLE_LABEL } from '@/lib/auth';
 import { useQuery } from '@tanstack/react-query';
@@ -8,6 +8,7 @@ import { daysLeftText, type LabAlert } from '@/lib/lab';
 import { useAction, useList } from '@/lib/hooks';
 import { addDays, hm, initials, isoDate, dmy } from '@/lib/format';
 import { cx } from './ui';
+import { useCapture } from '@/lib/capture';
 import type { Perm, Reminder, WaitItem } from '@/lib/types';
 
 const NAV: { label: string; to: string; icon: typeof Users; perm: Perm | null }[] = [
@@ -150,6 +151,7 @@ export function Header() {
             </Link>
           )}
           {branch && can('schedule.view') && <Queue open={quick === 'queue'} onToggle={() => setQuick(quick === 'queue' ? null : 'queue')} onClose={() => setQuick(null)} />}
+          {branch && can('patients.view') && <InboxCloud />}
           {branch && can('patients.view') && <Reminders open={quick === 'reminders'} onToggle={() => setQuick(quick === 'reminders' ? null : 'reminders')} />}
         </div>
 
@@ -255,6 +257,20 @@ const LAB_ALERT: Record<LabAlert['kind'], { dot: string; btn: string; text: (a: 
 };
 
 /** Eslatmalar: bugungi va o'tib ketganlar (+ laboratoriya xabarlari). */
+/** Bulutcha: rasm agentidan kelgan, hali bemorga biriktirilmagan rentgen va fotolar. Agent ulanmagan bo'lsa ko'rinmaydi. */
+function InboxCloud() {
+  const { data } = useCapture();
+  const { path } = useLocation();
+  if (!data?.agents) return null;
+  return (
+    <Link to="/capture" aria-label="Kelgan rasmlar" title={`Kelgan rasmlar${data.inbox ? `: ${data.inbox} ta` : ''}`}
+      className={cx('relative grid h-10 w-10 md:h-[30px] md:w-[30px] place-items-center rounded-full !text-sub no-underline hover:bg-muted hover:!text-fg', path === '/capture' && 'bg-muted !text-fg')}>
+      <CloudDownload size={18} />
+      <Count n={data.inbox} tone="bg-primary" />
+    </Link>
+  );
+}
+
 function Reminders({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const { me, can, branch } = useAuth();
   // Laboratoriya xabarlari: filialdagi hamma ko'radi, tugmani faqat ma'sul shaxs bosadi. Har daqiqada yangilanadi.

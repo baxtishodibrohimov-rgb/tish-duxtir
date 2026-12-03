@@ -15,7 +15,6 @@ import { Reports, ReportPage } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { Lab } from './pages/Lab';
 import { CaptureInbox } from './pages/CaptureInbox';
-import { CaptureBar } from './components/CaptureBar';
 import type { Perm } from './lib/types';
 
 const ROUTES: { path: string; perm: Perm | null; render: (p: Record<string, string>) => ReactNode }[] = [
@@ -58,7 +57,6 @@ export function App() {
   return (
     <div className="flex min-h-full flex-col">
       <Header />
-      <CaptureBar key={`cap-${branch.id}`} />
       <main key={branch.id} className="flex-1 pb-[calc(60px+env(safe-area-inset-bottom))] md:pb-0 print:pb-0">{page}</main>
     </div>
   );
