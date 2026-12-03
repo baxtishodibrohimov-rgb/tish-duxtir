@@ -193,7 +193,7 @@ export async function captureRoutes(app: FastifyInstance) {
     const br = req.query.branch;
     if (!br || !m.branch_ids.includes(br)) throw forbidden();
     // Taklif: rasm olingan vaqtda shu filialda qabulda bo'lgan bemor.
-    return many(pool, `
+    const rows = await many<any>(pool, `
       select i.id, i.kind, i.name, i.mime, i.size_bytes, i.taken_at, i.received_at, i.label, i.grp, i.agent_id, a.name agent,
              sg.patient_id suggest_id, sg.full_name suggest_name, sg.card_number suggest_card
         from capture_inbox i left join capture_agents a on a.id = i.agent_id
@@ -202,7 +202,27 @@ export async function captureRoutes(app: FastifyInstance) {
            where v.branch_id = i.branch_id and v.status not in ('cancelled', 'no_show')
              and i.taken_at between v.starts_at - interval '15 minutes' and v.ends_at + interval '15 minutes'
            order by abs(extract(epoch from (i.taken_at - (v.starts_at + (v.ends_at - v.starts_at) / 2)))) limit 1) sg on true
-       where i.branch_id = $1 order by i.taken_at desc limit 500`, [br]);
+       where i.branch_id = $1 order by i.taken_at desc limit 1000`, [br]);
+    // Rentgen dasturidagi ism ("Handy: Dilrabo Abduraxmonova") bo'yicha dasturdagi bemor: ismning hamma so'zlari
+    // bemor F.I.O.sida bo'lsa (tartibi muhim emas). Bir nechta mos kelsa — shu filialga oxirgi kelgani.
+    const norm = (x: string) => x.toLowerCase().replace(/[ʻʼ‘’`']/g, "'").replace(/[%_\\]/g, '');
+    const names = [...new Set(rows.map((r) => r.label).filter((l: string | null) => l?.startsWith('Handy: ')))] as string[];
+    const found = new Map<string, any>();
+    for (const l of names) {
+      const words = norm(l.slice(7)).split(/\s+/).filter((w) => w.length >= 2).slice(0, 4);
+      if (!words.length) continue;
+      const p = await one<any>(pool, `
+        select p.id, p.full_name, p.card_number, count(*) over () n from patients p
+         where p.org_id = $1 and p.deleted_at is null
+           and translate(lower(p.full_name), 'ʻʼ‘’\`', '''''''''''') like all ($2::text[])
+         order by (select max(v.starts_at) from visits v where v.patient_id = p.id and v.branch_id = $3) desc nulls last, p.created_at desc
+         limit 1`, [m.org_id, words.map((w) => `%${w}%`), br]);
+      if (p) found.set(l, p);
+    }
+    return rows.map((r) => {
+      const p = r.label ? found.get(r.label) : null;
+      return p ? { ...r, name_id: p.id, name_name: p.full_name, name_card: p.card_number, name_many: p.n > 1 } : r;
+    });
   });
 
   app.get<{ Params: { id: string } }>('/api/capture/inbox/:id/file', async (req, reply) => {

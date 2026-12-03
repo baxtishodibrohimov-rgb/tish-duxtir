@@ -82,7 +82,7 @@ function Item({ label, hint, children }: { label: string; hint?: string; childre
 const SIN = 'h-8 w-[220px] max-w-full rounded-lg border border-line bg-white px-2.5 text-[15px]';
 
 /** Sozlamalar menyusi uchun tish belgisi (lucide'da yo'q). */
-function ToothIcon({ size = 16 }: { size?: number }) { return <CatIconSvg icon="tooth" size={size} />; }
+export function ToothIcon({ size = 16 }: { size?: number }) { return <CatIconSvg icon="tooth" size={size} />; }
 
 // ---------------- Profil ----------------
 function Profile() {
