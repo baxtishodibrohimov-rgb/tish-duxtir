@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tish Duxtir agenti</title>
+<style>
+  :root { --p:#00a1db; --ph:#0086b8; --ok:#15803d; --okbg:#dcfce7; --bad:#dc2626; --badbg:#fee2e2; --warn:#b45309; --warnbg:#fef3c7; --line:#dfe6eb; --sub:#5b646f; --muted:#f0f4f7; --bg:#f7fbfd; --fg:#07121e; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:10px 20px; display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  header h1 { margin:0; font-size:18px; }
+  main { max-width:980px; margin:0 auto; padding:16px; display:grid; gap:14px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; }
+  .card h2 { margin:0 0 10px; font-size:16px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .sub { color:var(--sub); font-size:13px; }
+  .pill { display:inline-flex; align-items:center; gap:6px; border-radius:999px; padding:2px 10px; font-size:13px; font-weight:600; }
+  .pill.ok { background:var(--okbg); color:var(--ok); } .pill.bad { background:var(--badbg); color:var(--bad); } .pill.warn { background:var(--warnbg); color:var(--warn); }
+  button { font:inherit; border:1px solid var(--line); background:#fff; border-radius:8px; padding:7px 14px; cursor:pointer; }
+  button:hover { background:var(--muted); }
+  button.pri { background:var(--p); border-color:var(--p); color:#fff; font-weight:600; } button.pri:hover { background:var(--ph); }
+  button.big { font-size:17px; padding:11px 20px; }
+  button.danger { color:var(--bad); }
+  button.stop { background:#065f46; border-color:#065f46; color:#fff; font-weight:600; }
+  input, select { font:inherit; border:1px solid var(--line); border-radius:8px; padding:7px 10px; background:#fff; }
+  input:focus, select:focus, button:focus-visible { outline:2px solid var(--p); outline-offset:1px; }
+  .grid3 { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+  .stat { background:var(--muted); border-radius:8px; padding:10px 12px; } .stat b { font-size:22px; display:block; }
+  .sess { background:#065f46; color:#fff; border-radius:10px; padding:14px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  .sess b { font-size:18px; }
+  .list { border:1px solid var(--line); border-radius:8px; max-height:300px; overflow:auto; }
+  .item { display:flex; gap:10px; align-items:center; padding:8px 12px; border-top:1px solid var(--line); cursor:pointer; }
+  .item:first-child { border-top:0; } .item:hover { background:var(--muted); }
+  .item .t { font-variant-numeric:tabular-nums; color:var(--sub); width:92px; flex:none; }
+  table { width:100%; border-collapse:collapse; font-size:14px; } td { padding:6px 8px; border-top:1px solid var(--line); vertical-align:top; }
+  .err { color:var(--bad); } .muted { color:var(--sub); }
+  .hide { display:none !important; }
+  .tag { font-size:12px; border-radius:4px; padding:1px 6px; background:var(--muted); }
+  #toast { position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#07121e; color:#fff; padding:10px 16px; border-radius:8px; display:none; max-width:90vw; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🦷 Tish Duxtir agenti</h1>
+  <span id="net" class="pill"></span>
+  <span id="who" class="sub"></span>
+  <span style="flex:1"></span>
+  <span class="sub" id="ver"></span>
+</header>
+
+<main>
+  <!-- Ulash -->
+  <section id="pairCard" class="card hide">
+    <h2>Agentni klinikaga ulash</h2>
+    <p class="sub" style="margin-top:0">Tish Duxtir dasturida <b>Sozlamalar → Rasm agenti</b> bo‘limida agent qo‘shing — 6 xonali kod chiqadi. Shu kodni kiriting.</p>
+    <div class="row">
+      <input id="pCode" inputmode="numeric" maxlength="7" placeholder="Kod: 123456" style="width:160px; font-size:20px; letter-spacing:.15em">
+      <input id="pName" placeholder="Kompyuter nomi (ixtiyoriy)" style="width:240px">
+      <button class="pri big" onclick="pair()">Ulash</button>
+    </div>
+    <details style="margin-top:10px"><summary class="sub">Server manzili</summary>
+      <input id="pServer" value="https://tishduxtir.com" style="width:320px; margin-top:6px"></details>
+  </section>
+
+  <div id="mainArea" class="hide" style="display:grid; gap:14px">
+    <!-- Joriy sessiya -->
+    <div id="sessBox"></div>
+
+    <section class="card">
+      <div class="grid3">
+        <div class="stat"><span class="sub">Bugun yuborildi</span><b id="sSent">0</b></div>
+        <div class="stat"><span class="sub">Navbatda (yuborilmagan)</span><b id="sQueue">0</b></div>
+        <div class="stat"><span class="sub">Kuzatilayotgan papkalar</span><b id="sFold">0</b></div>
+      </div>
+      <p id="netHint" class="sub" style="margin:10px 0 0"></p>
+    </section>
+
+    <!-- Internetsiz rasm olish -->
+    <section class="card">
+      <h2>Rasm olish (shu yerdan — internet bo‘lmasa ham ishlaydi)</h2>
+      <p class="sub" style="margin-top:0">Odatda «Rasm olish» Tish Duxtir dasturida, bemor kartasida bosiladi. Internet yo‘q paytda bemorni shu yerdan tanlang —
+        rasmlar internet qaytgach shu bemorga yoziladi.</p>
+      <div class="row">
+        <input id="q" placeholder="Bemor: ism, karta raqami yoki telefon" style="flex:1; min-width:240px" oninput="search()">
+      </div>
+      <div id="found" class="list hide" style="margin-top:8px"></div>
+      <h3 style="font-size:14px; margin:14px 0 6px">Bugungi jadval</h3>
+      <div id="today" class="list"></div>
+      <div class="row" style="margin-top:10px">
+        <span class="sub">Bemor ro‘yxatda yo‘qmi?</span>
+        <input id="lbl" placeholder="Ism familiyasini yozing" style="width:240px">
+        <button onclick="startLabel()">Shu nom bilan boshlash</button>
+      </div>
+      <p class="sub" id="cacheInfo" style="margin:8px 0 0"></p>
+    </section>
+
+    <!-- Papkalar -->
+    <section class="card">
+      <h2>Kuzatiladigan papkalar</h2>
+      <p class="sub" style="margin-top:0"><b>Rentgen</b> — Handy dasturi rasm saqlaydigan papka. <b>Foto</b> — Canon (Image Transfer Utility) rasm tushiradigan papka.
+        Papka qo‘shilgandan keyin tushgan rasmlargina yuboriladi (eski rasmlar yuborilmaydi).</p>
+      <table id="folders"></table>
+      <div class="row" style="margin-top:10px">
+        <input id="fPath" placeholder="C:\HandyDentist\Image" style="flex:1; min-width:260px">
+        <button onclick="pick()">Tanlash…</button>
+        <select id="fKind"><option value="xray">Rentgen</option><option value="image">Foto</option></select>
+        <button class="pri" onclick="addFolder()">Qo‘shish</button>
+      </div>
+      <label class="row" style="margin-top:14px; cursor:pointer"><input type="checkbox" id="cards" onchange="opt({cards:this.checked})">
+        <span><b>SD kartadan avtomatik olish</b> <span class="sub">— fotoapparat kartasi kompyuterga qo‘yilsa, yangi rasmlar o‘zi olinadi (Wi-Fi bo‘lmagan payt uchun)</span></span></label>
+      <div id="cardsNow" class="sub" style="margin-left:26px"></div>
+      <label class="row" style="margin-top:8px; cursor:pointer" id="autoRow"><input type="checkbox" id="auto" onchange="opt({autostart:this.checked})">
+        <span>Windows yonganda agent o‘zi ishga tushsin</span></label>
+    </section>
+
+    <section id="failedCard" class="card hide">
+      <h2 class="err">Yuborilmagan fayllar</h2>
+      <table id="failed"></table>
+    </section>
+
+    <section class="card">
+      <div class="row"><h2 style="margin:0">Oxirgi fayllar</h2><span style="flex:1"></span><button onclick="post('/api/refresh',{})">Hozir tekshirish</button></div>
+      <table id="log" style="margin-top:8px"></table>
+    </section>
+
+    <section class="card">
+      <div class="row"><span class="sub" id="dataDir"></span><span style="flex:1"></span>
+        <button class="danger" onclick="if(confirm('Agent klinikadan uzilsinmi? Qayta ulash uchun yangi kod kerak bo‘ladi.')) post('/api/unpair',{}).then(load)">Uzish</button></div>
+    </section>
+  </div>
+</main>
+<div id="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const hm = (s) => { const d = new Date(s); return d.toLocaleTimeString('ru-RU', { hour:'2-digit', minute:'2-digit' }); };
+const dmyhm = (s) => { const d = new Date(s); return d.toLocaleDateString('ru-RU') + ' ' + hm(s); };
+let S = null;
+
+function toast(t) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', 4000); }
+async function post(url, body) {
+  const r = await fetch(url, { method:'POST', headers:{ 'Content-Type':'application/json', 'X-Agent-UI':'1' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { toast(j.error || 'Xato'); throw new Error(j.error); }
+  load();
+  return j;
+}
+
+async function pair() {
+  try { await post('/api/pair', { server: $('pServer').value, code: $('pCode').value, name: $('pName').value }); toast('Ulandi!'); } catch {}
+}
+async function pick() { try { const r = await post('/api/pick-folder', {}); $('fPath').value = r.path; } catch {} }
+async function addFolder() { try { await post('/api/folders', { path: $('fPath').value, kind: $('fKind').value }); $('fPath').value = ''; toast('Papka qo‘shildi'); } catch {} }
+const delFolder = (p) => { if (confirm('Papka kuzatilmasin?\n' + p)) post('/api/folders/delete', { path: p }); };
+const opt = (o) => post('/api/options', o).catch(() => {});
+const start = (id, name) => post('/api/session/start', { patientId: id, name }).then(() => { $('q').value = ''; $('found').classList.add('hide'); toast('Rasm olish boshlandi: ' + name); });
+const startLabel = () => { const l = $('lbl').value.trim(); if (!l) return toast('Ismni yozing'); post('/api/session/start', { label: l, name: l }).then(() => { $('lbl').value = ''; }); };
+const stop = () => post('/api/session/stop', {});
+
+let st;
+function search() {
+  clearTimeout(st);
+  st = setTimeout(async () => {
+    const q = $('q').value.trim(); const box = $('found');
+    if (q.length < 2) { box.classList.add('hide'); return; }
+    const rows = await (await fetch('/api/patients?q=' + encodeURIComponent(q))).json();
+    box.classList.remove('hide');
+    box.innerHTML = rows.length ? rows.map((p) => `<div class="item" data-id="${esc(p.id)}" data-name="${esc(p.full_name)}"><span class="t">№${esc(p.card_number)}</span><b>${esc(p.full_name || 'Ismsiz')}</b><span class="sub">${esc(p.phone || '')}</span></div>`).join('')
+      : '<div class="item muted">Topilmadi. Pastda ismini yozib boshlashingiz mumkin.</div>';
+  }, 200);
+}
+document.addEventListener('click', (e) => {
+  const it = e.target.closest('.item[data-id]');
+  if (it) start(it.dataset.id, it.dataset.name);
+});
+
+function render() {
+  const s = S;
+  $('ver').textContent = 'v' + s.version;
+  $('pairCard').classList.toggle('hide', s.paired);
+  $('mainArea').classList.toggle('hide', !s.paired);
+  const n = s.net;
+  const net = $('net');
+  if (!s.paired) { net.className = 'pill warn'; net.textContent = 'Ulanmagan'; }
+  else if (n.unauth) { net.className = 'pill bad'; net.textContent = 'Qayta ulash kerak'; }
+  else if (n.online) { net.className = 'pill ok'; net.textContent = '● Aloqa bor'; }
+  else { net.className = 'pill bad'; net.textContent = '● Internet yo‘q'; }
+  $('who').textContent = s.paired ? [s.config.org, s.config.branch, s.config.agent_name].filter(Boolean).join(' · ') : '';
+  if (!s.paired) return;
+
+  $('sSent').textContent = s.sent_today; $('sQueue').textContent = s.queued; $('sFold').textContent = (s.config.folders || []).length;
+  $('netHint').innerHTML = n.unauth ? '<span class="err">Agent dasturda o‘chirilgan yoki kaliti eskirgan. «Uzish» ni bosib, yangi kod bilan qayta ulang.</span>'
+    : !n.online ? '<span class="err">Internet yo‘q — rasmlar navbatda saqlanadi va internet qaytgach o‘zi yuboriladi.</span>'
+    : (n.skew_sec ? `Kompyuter soati server vaqtidan ${Math.round(n.skew_sec / 60)} daqiqa farq qiladi — rentgen vaqti avtomatik to‘g‘rilanadi.` : '');
+
+  // Sessiya: mahalliy yoki dasturdagi
+  const ls = s.session, ss = n.server_session;
+  let h = '';
+  if (ls) h = `<div class="sess"><span style="font-size:22px">📷</span><span>Rasm olinmoqda (shu agentda):<br><b>${esc(ls.patient_name || ls.label)}</b> <span style="opacity:.8">· ${hm(ls.start)} dan${ls.patient_id ? '' : ' · ro‘yxatda yo‘q — «Kelgan rasmlar»ga shu nom bilan tushadi'}</span></span><span style="flex:1"></span><button class="big" onclick="stop()">Tugatish</button></div>`;
+  else if (ss) h = `<div class="sess"><span style="font-size:22px">📷</span><span>Dasturda «Rasm olish» bosilgan:<br><b>${esc(ss.patient_name)}</b> <span style="opacity:.8">· ${hm(ss.started_at)} dan · ${ss.xray} rentgen · ${ss.photo} foto</span></span></div>`;
+  else h = `<div class="card sub" style="padding:12px 16px">Hozir «Rasm olish» bosilmagan. Bosilmasa ham rasmlar yo‘qolmaydi — dasturda «Kelgan rasmlar» ro‘yxatiga tushadi.</div>`;
+  $('sessBox').innerHTML = h;
+
+  const v = s.visits || [];
+  $('today').innerHTML = v.length ? v.map((x) => `<div class="item" data-id="${esc(x.patient_id)}" data-name="${esc(x.name)}"><span class="t">${hm(x.starts_at)}–${hm(x.ends_at)}</span><b>${esc(x.name || 'Ismsiz')}</b><span class="sub">${esc([x.doctor, x.room].filter(Boolean).join(' · '))}</span></div>`).join('')
+    : '<div class="item muted">Bugun jadvalda bemor yo‘q (yoki ro‘yxat hali yuklanmagan)</div>';
+  $('cacheInfo').textContent = s.cache_at && !s.cache_at.startsWith('0001') ? `Bemorlar ro‘yxati: ${s.patients_n} ta, ${dmyhm(s.cache_at)} da yangilangan` : 'Bemorlar ro‘yxati hali yuklanmagan (internet kerak)';
+
+  const f = s.config.folders || [];
+  $('folders').innerHTML = f.length ? f.map((x) => `<tr><td><span class="tag">${x.kind === 'xray' ? 'Rentgen' : 'Foto'}</span></td><td style="word-break:break-all">${esc(x.path)}</td><td class="sub">${dmyhm(x.added_at)} dan</td><td style="text-align:right"><button class="danger" data-path="${esc(x.path)}" onclick="delFolder(this.dataset.path)">O‘chirish</button></td></tr>`).join('')
+    : '<tr><td class="err">Hali papka qo‘shilmagan — rasmlar yuborilmaydi.</td></tr>';
+  if (document.activeElement !== $('cards')) $('cards').checked = !!s.config.cards;
+  $('auto').checked = !!s.config.autostart;
+  $('autoRow').classList.toggle('hide', !s.autostart_supported);
+  $('cardsNow').textContent = s.config.cards ? ((s.cards_now || []).length ? 'Hozir ulangan karta: ' + s.cards_now.join(', ') : 'Hozir karta ulanmagan') : '';
+
+  const fl = s.failed || [];
+  $('failedCard').classList.toggle('hide', !fl.length);
+  $('failed').innerHTML = fl.map((x) => `<tr><td>${esc(x.name)}</td><td class="err">${esc(x.last_err)}</td><td style="text-align:right; white-space:nowrap"><button data-id="${esc(x.id)}" onclick="post('/api/failed',{id:this.dataset.id,action:'retry'})">Qayta</button> <button class="danger" data-id="${esc(x.id)}" onclick="post('/api/failed',{id:this.dataset.id,action:'drop'})">O‘chirish</button></td></tr>`).join('');
+
+  const L = { queued:['⏳','muted'], patient:['✓','ok'], inbox:['→','warn'], duplicate:['','muted'], error:['Xato:','err'], info:['','muted'] };
+  $('log').innerHTML = (s.log || []).slice(0, 40).map((e) => { const l = L[e.status] || ['', '']; return `<tr><td class="sub" style="white-space:nowrap">${dmyhm(e.at)}</td><td><span class="tag">${e.kind === 'xray' ? 'Rentgen' : 'Foto'}</span></td><td style="word-break:break-all">${esc(e.name)}</td><td class="${l[1] === 'ok' ? '' : l[1]}" style="${l[1] === 'ok' ? 'color:var(--ok)' : l[1] === 'warn' ? 'color:var(--warn)' : ''}">${l[0]} ${esc(e.text)}</td></tr>`; }).join('')
+    || '<tr><td class="sub">Hali fayl kelmadi</td></tr>';
+  $('dataDir').textContent = 'Ma’lumotlar: ' + s.data_dir;
+}
+
+async function load() {
+  try { S = await (await fetch('/api/state')).json(); render(); }
+  catch { $('net').className = 'pill bad'; $('net').textContent = 'Agent to‘xtagan'; }
+}
+load();
+setInterval(load, 2000);
+</script>
+</body>
+</html>

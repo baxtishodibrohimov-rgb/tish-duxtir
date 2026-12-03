@@ -13,6 +13,7 @@ import { NewPatient } from './NewPatient';
 import { Plans } from '@/components/Plans';
 import { ArchivedTile, HistoryTab } from '@/components/History';
 import { VisitModal } from '@/components/VisitModal';
+import { CaptureButton } from '@/components/CaptureBar';
 import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 export { VISIT_STATUS } from '@/lib/visit';
@@ -72,6 +73,7 @@ export function PatientCard({ id }: { id: string }) {
           <div className="flex flex-wrap items-center gap-2.5 md:justify-end md:gap-3.5">
             {debt > 0 && <Badge tone="red">Qarz: {som(debt)}</Badge>}
             {debt < 0 && <Badge tone="green">Avans: {som(-debt)}</Badge>}
+            <CaptureButton patientId={p.id} />
             {doc && <span title={`Kurator: ${memberName(doc)}`} className="grid h-9 w-9 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: docColor }}>{initials(memberName(doc))}</span>}
             <button type="button" onClick={() => setTab(tab === 'info' ? 'visits' : 'info')} aria-label="Bemor ma‘lumotlari" title="Bemor ma‘lumotlari"
               className={cx('grid h-9 w-9 place-items-center rounded-md text-sub hover:bg-muted', tab === 'info' && 'bg-muted')}><IdCard size={22} /></button>
@@ -291,7 +293,13 @@ function FilesTab({ p }: { p: Patient }) {
   const [kind, setKind] = useState('xray');
   const [busy, setBusy] = useState(false);
   const [view, setView] = useState<RecordFile | null>(null);
+  const [flt, setFlt] = useState<'all' | 'xray' | 'image' | 'other'>('all');
   const del = useAction((id: string) => http.del(`/api/files/${id}`), { invalidate: ['record_files'], onDone: () => setView(null) });
+  const all = [...(files.data ?? [])].sort((a, b) => (b.taken_at ?? b.created_at).localeCompare(a.taken_at ?? a.created_at));
+  const cnt = { all: all.length, xray: all.filter((f) => f.kind === 'xray').length, image: all.filter((f) => f.kind === 'image').length, other: all.filter((f) => f.kind !== 'xray' && f.kind !== 'image').length };
+  const shown = all.filter((f) => flt === 'all' || (flt === 'other' ? f.kind !== 'xray' && f.kind !== 'image' : f.kind === flt));
+  const label = (f: RecordFile) => f.kind === 'xray' ? 'Rentgen' : f.agent_id ? 'Foto' : f.name;
+  const when = (f: RecordFile) => f.taken_at ? `${dmy(f.taken_at)} ${hm(f.taken_at)}` : dmy(f.created_at);
 
   async function upload(list: FileList | null) {
     if (!list?.length) return;
@@ -322,21 +330,29 @@ function FilesTab({ p }: { p: Patient }) {
           <span className="text-xs text-sub">Rasm, PDF yoki audio, har biri 25 MB gacha</span>
         </Card>
       )}
+      {all.length > 0 && (
+        <div role="tablist" className="flex flex-wrap gap-1.5">
+          {([['all', 'Hammasi'], ['xray', 'Rentgen'], ['image', 'Foto'], ['other', 'Hujjatlar']] as const).filter(([k]) => k === 'all' || cnt[k] > 0).map(([k, t]) => (
+            <button key={k} type="button" role="tab" aria-selected={flt === k} onClick={() => setFlt(k)}
+              className={cx('h-8 rounded-full border px-3 text-sm', flt === k ? 'border-primary bg-primary text-white' : 'border-line bg-white text-fg hover:bg-muted')}>{t} <span className="opacity-70">{cnt[k]}</span></button>
+          ))}
+        </div>
+      )}
       {files.data?.length === 0 && <Card><Empty>Hozircha fayl yo‘q</Empty></Card>}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        {(files.data ?? []).map((f) => (
+        {shown.map((f) => (
           <button key={f.id} type="button" onClick={() => setView(f)} className="overflow-hidden rounded-xl border border-line bg-white text-left hover:shadow-pop">
             {f.mime?.startsWith('image/')
               ? ((f as { local_deleted_at?: string | null }).local_deleted_at
                 ? <span className="block aspect-square w-full"><ArchivedTile at={f.created_at} /></span>
                 : <img src={`/api/files/${f.id}`} alt={f.name ?? ''} loading="lazy" className="aspect-square w-full bg-muted object-cover" />)
               : <div className="grid aspect-square place-items-center bg-muted text-sub"><FileText size={32} /></div>}
-            <div className="truncate px-2 py-1.5 text-xs">{f.kind === 'xray' ? 'Rentgen' : f.name} · {dmy(f.created_at)}</div>
+            <div className="truncate px-2 py-1.5 text-xs">{label(f)} · {when(f)}</div>
           </button>
         ))}
       </div>
       {view && (
-        <Modal open onClose={() => setView(null)} title={view.name ?? 'Fayl'} width={900}
+        <Modal open onClose={() => setView(null)} title={view.agent_id ? `${label(view)} · ${when(view)}` : (view.name ?? 'Fayl')} width={900}
           footer={<>{can('patients.edit') && <Button variant="danger" className="mr-auto" onClick={() => del.mutate(view.id)}><Trash2 size={15} /> O‘chirish</Button>}
             <a href={`/api/files/${view.id}?download=1`} className="inline-flex h-9 items-center gap-1.5 rounded-[10px] border border-line px-3.5 text-sm no-underline"><Download size={15} /> Yuklab olish</a>
             <a href={`/api/files/${view.id}`} target="_blank" rel="noreferrer" className="inline-flex h-9 items-center rounded-[10px] border border-line px-3.5 text-sm no-underline">Yangi oynada ochish</a></>}>

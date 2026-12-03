@@ -8,6 +8,14 @@ RUN npm ci
 COPY . .
 RUN npm run build -w server && npm run build -w web
 
+# ---- Rasm agenti (Windows .exe) — Sozlamalar → Rasm agenti dan yuklab olinadi ----
+FROM golang:1.26-alpine AS agent
+WORKDIR /agent
+COPY agent/go.mod agent/go.sum ./
+RUN go mod download
+COPY agent/ ./
+RUN CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui -s -w" -o /out/TishDuxtirAgent.exe .
+
 # ---- API ----
 FROM node:22-alpine AS api
 WORKDIR /app
@@ -29,3 +37,4 @@ CMD ["node", "dist/index.js"]
 FROM caddy:2-alpine AS web
 COPY deploy/Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/web/dist /srv
+COPY --from=agent /out/TishDuxtirAgent.exe /srv/agent/TishDuxtirAgent.exe

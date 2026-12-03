@@ -111,6 +111,7 @@ export interface StockHistoryRow {
 export interface RecordFile {
   id: string; org_id: string; record_id: string | null; patient_id: string; kind: 'image' | 'audio' | 'xray' | 'file';
   name: string | null; mime: string | null; size_bytes: number | null; created_at: string;
+  taken_at?: string | null; agent_id?: string | null;   // rasm agentidan kelgan (rentgen / foto)
 }
 export interface TreatmentRecord {
   id: string; org_id: string; branch_id: string | null; patient_id: string; visit_id: string | null; doctor_id: string | null;

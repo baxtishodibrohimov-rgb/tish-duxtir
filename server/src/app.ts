@@ -21,6 +21,7 @@ import { telegramRoutes } from './routes/telegram.js';
 import { archiveRoutes } from './routes/archive.js';
 import { closingRoutes } from './routes/closing.js';
 import { recallRoutes } from './routes/recall.js';
+import { captureRoutes } from './routes/capture.js';
 import { startRecallScheduler } from './recall.js';
 import { startArchiveScheduler } from './archive.js';
 import { HttpError, pgMessage } from './errors.js';
@@ -49,6 +50,7 @@ export async function buildApp() {
   app.addHook('onRequest', async (req) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return;
     if (req.url.startsWith('/api/telegram/')) return;
+    if (req.url.startsWith('/api/agent/')) return;   // rasm agenti: Bearer kalit bilan (cookie emas)
     const ct = req.headers['content-type'] ?? '';
     if (req.headers['x-requested-with'] !== 'tishduxtir' && !ct.startsWith('application/json')) {
       throw new HttpError(403, 'So‘rov rad etildi');
@@ -87,6 +89,7 @@ export async function buildApp() {
   await archiveRoutes(app);
   await closingRoutes(app);
   await recallRoutes(app);
+  await captureRoutes(app);
   startRecallScheduler(app.log);
   startArchiveScheduler(app.log);
 

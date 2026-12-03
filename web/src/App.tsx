@@ -14,6 +14,8 @@ import { Warehouse } from './pages/warehouse/Warehouse';
 import { Reports, ReportPage } from './pages/Reports';
 import { Settings } from './pages/Settings';
 import { Lab } from './pages/Lab';
+import { CaptureInbox } from './pages/CaptureInbox';
+import { CaptureBar } from './components/CaptureBar';
 import type { Perm } from './lib/types';
 
 const ROUTES: { path: string; perm: Perm | null; render: (p: Record<string, string>) => ReactNode }[] = [
@@ -23,6 +25,7 @@ const ROUTES: { path: string; perm: Perm | null; render: (p: Record<string, stri
   { path: '/patients/:id', perm: 'patients.view', render: (p) => <PatientCard id={p.id!} /> },
   { path: '/cashbox', perm: 'cashbox.view', render: () => <Cashbox /> },
   { path: '/warehouse', perm: 'warehouse.view', render: () => <Warehouse /> },
+  { path: '/capture', perm: 'patients.view', render: () => <CaptureInbox /> },
   { path: '/lab', perm: 'patients.view', render: () => <Lab /> },
   { path: '/reports', perm: 'reports.view', render: () => <Reports /> },
   { path: '/reports/:slug', perm: 'reports.view', render: (p) => <ReportPage slug={p.slug!} /> },
@@ -55,6 +58,7 @@ export function App() {
   return (
     <div className="flex min-h-full flex-col">
       <Header />
+      <CaptureBar key={`cap-${branch.id}`} />
       <main key={branch.id} className="flex-1 pb-[calc(60px+env(safe-area-inset-bottom))] md:pb-0 print:pb-0">{page}</main>
     </div>
   );
