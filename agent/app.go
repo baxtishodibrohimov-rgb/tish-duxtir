@@ -156,6 +156,9 @@ func (a *App) uploadAll() bool {
 		if ls := a.s.sessionFor(it.TakenAt); ls != nil {
 			pid, label = ls.PatientID, ls.Label
 		}
+		if label == "" && it.Hint != "" {
+			label = "Handy: " + it.Hint
+		}
 		a.s.mu.Unlock()
 		res, err := apiUpload(server, token, it, filepath.Join(a.s.spoolDir(), it.File), pid, label)
 		if err != nil {

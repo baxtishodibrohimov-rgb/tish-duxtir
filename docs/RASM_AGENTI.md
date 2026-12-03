@@ -47,6 +47,10 @@ va Windows yonganda o'zi ishga tushadi. Ekranning pastki o'ng burchagida ko'k ti
 4. Agent JPG, PNG, BMP, TIFF va DICOM fayllarni oladi (BMP/TIFF sifati yo'qolmasdan PNG ga aylantiriladi).
    Agent oynasidagi **Oxirgi fayllar** ro'yxatida rentgen paydo bo'lishi kerak.
 
+**HandyDentist (klinikadagi kompyuter):** papka — `D:\HandyDentist\Images` (Rentgen). Handy har rentgenni `.jpg` va `.dcm`
+qilib saqlaydi — agent faqat `.jpg` ni yuboradi. `.dcm` ichidagi Handy'dagi bemor ismi «Kelgan rasmlar»da
+«Handy'da: …» deb ko'rsatiladi (faqat yordam uchun — bemor baribir «Rasm olish» bilan aniqlanadi).
+
 ## 3. Canon'ni Wi-Fi orqali kompyuterga ulash (6D Mark II va 250D)
 
 1. Kompyuterga Canon saytidan **Image Transfer Utility 2** ni o'rnating (bepul).
@@ -54,7 +58,9 @@ va Windows yonganda o'zi ishga tushadi. Ekranning pastki o'ng burchagida ko'k ti
 3. Kamerada: **Menyu → Wireless settings (Беспроводная связь) → Wi-Fi function → kompyuter belgisi** →
    Wi-Fi tarmog'ini tanlang. Image Transfer Utility 2 da **Pairing (Сопряжение)** → kamerani tanlang.
 4. Kamerada **Auto send images to computer (Автоотправка на компьютер)** → **Enable (Вкл)**.
-5. Image Transfer Utility 2 sozlamalarida rasmlar tushadigan papkani ko'ring — shu papkani agentga **Foto** qilib qo'shing.
+5. Image Transfer Utility 2 / EOS Utility sozlamalarida rasmlar tushadigan papkani ko'ring — shu papkani agentga **Foto** qilib qo'shing.
+   Foto papkalaridan faqat **JPG** olinadi; `Screenshots`, `Снимки экрана`, `Camera Roll`, `Saved Pictures` papkalari o'tkazib yuboriladi.
+   Kun oxirida yuklansa ham rasm olingan vaqti (EXIF) bo'yicha to'g'ri bemorga tushadi — kun davomida «Rasm olish» ni bosib boring.
 6. Kamerada rasm formati: **JPEG** yoki **RAW+JPEG** (RAW fayllar yuborilmaydi — juda katta).
 7. **Kamera soati to'g'ri bo'lsin** (Menyu → Date/Time/Zone, Toshkent vaqti) — rasm olingan vaqt bo'yicha bemorga bog'lanadi.
 

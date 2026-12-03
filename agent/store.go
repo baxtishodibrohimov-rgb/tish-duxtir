@@ -68,6 +68,7 @@ type SpoolItem struct {
 	Tries   int       `json:"tries"`
 	LastErr string    `json:"last_err"`
 	Failed  bool      `json:"failed"`
+	Hint    string    `json:"hint"` // rentgen dasturidagi bemor ismi (Handy .dcm ichidan) — "Kelgan rasmlar"da ko'rsatiladi
 }
 
 type CachePatient struct {

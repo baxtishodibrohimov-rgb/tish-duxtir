@@ -74,7 +74,7 @@ function Group({ items, canEdit, onDone }: { items: Item[]; canEdit: boolean; on
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-semibold">{dmy(first.taken_at)} · {hm(first.taken_at)}{items.length > 1 && hm(last.taken_at) !== hm(first.taken_at) ? `–${hm(last.taken_at)}` : ''}</span>
         <span className="text-sm text-sub">{[nx && `${nx} rentgen`, nf && `${nf} foto`].filter(Boolean).join(', ')}</span>
-        {labels.length > 0 && <span className="rounded bg-warn-soft px-2 py-0.5 text-sm text-[#7c2d12]">Agentda yozilgan: {labels.join(', ')}</span>}
+        {labels.map((l) => <span key={l} className="rounded bg-warn-soft px-2 py-0.5 text-sm text-[#7c2d12]">{l!.startsWith('Handy: ') ? `Handy’da: ${l!.slice(7)}` : `Agentda yozilgan: ${l}`}</span>)}
         <span className="flex-1" />
         <button type="button" className="text-sm text-primary" onClick={() => setSel(sel.size === items.length ? new Set() : new Set(items.map((i) => i.id)))}>
           {sel.size === items.length ? 'Hammasini olib tashlash' : 'Hammasini tanlash'}</button>

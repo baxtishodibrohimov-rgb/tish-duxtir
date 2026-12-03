@@ -49,6 +49,25 @@ func skipName(name string) bool {
 	return strings.HasPrefix(n, ".") || strings.HasPrefix(n, "~") || strings.Contains(n, "thumb") || strings.Contains(n, "preview")
 }
 
+// Kuzatilmaydigan ichki papkalar (Windows "Rasmlar" ichidagi skrinshotlar va h.k.).
+func skipDir(name string) bool {
+	switch strings.ToLower(name) {
+	case "screenshots", "снимки экрана", "скриншоты", "camera roll", "saved pictures", "temp", "tmp":
+		return true
+	}
+	return false
+}
+
+func hasImageSibling(path string) bool {
+	base := strings.TrimSuffix(path, filepath.Ext(path))
+	for _, e := range []string{".jpg", ".JPG", ".jpeg", ".png", ".PNG"} {
+		if _, err := os.Stat(base + e); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (sc *Scanner) loop() {
 	for {
 		sc.scanOnce()
@@ -95,13 +114,18 @@ func (sc *Scanner) scanDir(root, kind string, since time.Time, source string, se
 			return nil
 		}
 		if d.IsDir() {
-			if path != root && skipName(d.Name()) {
+			if path != root && (skipName(d.Name()) || skipDir(d.Name())) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
 		ext := strings.ToLower(filepath.Ext(d.Name()))
-		if !allowedExt[ext] || skipName(d.Name()) || (source == "card" && ext != ".jpg" && ext != ".jpeg") {
+		// Foto (Canon) papkalari va SD karta — faqat JPG (skrinshot va boshqa PNG'lar ketib qolmasin).
+		if !allowedExt[ext] || skipName(d.Name()) || ((source == "card" || kind == "image") && ext != ".jpg" && ext != ".jpeg") {
+			return nil
+		}
+		// Handy har rentgenni ikki marta saqlaydi (.jpg va .dcm) — yonida JPG/PNG bo'lsa .dcm yuborilmaydi.
+		if ext == ".dcm" && hasImageSibling(path) {
 			return nil
 		}
 		info, err := d.Info()
@@ -188,6 +212,12 @@ func (sc *Scanner) enqueue(path, kind, source string, info fs.FileInfo, since ti
 		return fmt.Errorf("fayl 25 MB dan katta — yuborilmaydi")
 	}
 	it := SpoolItem{ID: newID(), Name: name, Kind: kind, TakenAt: taken, Source: source, Added: time.Now()}
+	if kind == "xray" {
+		it.Hint = dicomPatientName(strings.TrimSuffix(path, filepath.Ext(path)) + ".dcm")
+		if it.Hint == "" && ext == ".dcm" {
+			it.Hint = dicomPatientName(path)
+		}
+	}
 	it.File = it.ID + ext
 	if err := os.WriteFile(filepath.Join(sc.s.spoolDir(), it.File), data, 0o600); err != nil {
 		return fmt.Errorf("navbatga yozib bo‘lmadi: %v", err)

@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var Version = "1.0.0"
+var Version = "1.1.0"
 
 func main() {
 	background := flag.Bool("background", false, "oynani ochmasdan ishga tushish (Windows yonganda)")
