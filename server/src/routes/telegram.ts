@@ -27,7 +27,7 @@ export async function tg<T = any>(method: string, body: Record<string, unknown>)
   return j.result as T;
 }
 
-async function sendDocument(chatId: number | string, filename: string, bytes: Uint8Array, caption?: string) {
+export async function sendDocument(chatId: number | string, filename: string, bytes: Uint8Array, caption?: string) {
   const fd = new FormData();
   fd.set('chat_id', String(chatId));
   if (caption) fd.set('caption', caption.slice(0, 1000));

@@ -6,6 +6,7 @@ import { tx, one, many, type Db } from '../db.js';
 import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { bad, forbidden, notFound } from '../errors.js';
+import { sendDailyReports } from '../daily.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -65,7 +66,7 @@ export async function closingRoutes(app: FastifyInstance) {
     const m = requireMember(req);
     const b = z.object({ branch_id: z.string().uuid(), date: DATE }).parse(req.body);
     if (!can(m, 'cashbox.edit', b.branch_id)) throw forbidden();
-    return tx(m.user_id, async (c) => {
+    const r = await tx(m.user_id, async (c) => {
       const t = (await one<any>(c, `select ((now() at time zone 'Asia/Tashkent')::date)::text d`))!.d;
       if (b.date > t) throw bad('Kelajak kunini yopib bo‘lmaydi');
       const br = await one(c, 'select 1 from branches where id = $1 and org_id = $2', [b.branch_id, m.org_id]);
@@ -76,6 +77,9 @@ export async function closingRoutes(app: FastifyInstance) {
       return one(c, `insert into cash_closings (org_id, branch_id, close_date, totals, closed_by) values ($1, $2, $3, $4, $5) returning id, close_date::text`,
         [m.org_id, b.branch_id, b.date, JSON.stringify(totals), m.user_id]);
     });
+    // Kassa yopildi — shifokorlarga kunlik hisobot (fonda; xato yopishni to'xtatmaydi).
+    void sendDailyReports(m.org_id, b.branch_id, b.date).catch((e) => req.log.error(e, 'kunlik hisobot'));
+    return r;
   });
 
   // Qayta ochish — faqat rahbar.
