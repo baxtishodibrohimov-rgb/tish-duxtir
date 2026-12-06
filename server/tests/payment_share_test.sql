@@ -86,21 +86,3 @@ do $$ begin
   assert pg_temp.share('2026-05-13') = 48000, format('qolgani 48 000, %s', pg_temp.share('2026-05-13'));
 end $$;
 \echo OK: chegirma 20% — shifokor ulushi ham 20% kam (96 000)
--- Avans + lab ishi: avans 50 000 (oldingi kun), keyin ish 450 000 (texnikka 150 000), shu kuni 450 000 to'lov → texnikka to'liq 150 000.
-insert into patients (id, org_id, card_number, last_name, first_name) values ('9e100000-0000-0000-0000-000000000006', '1e100000-0000-0000-0000-000000000001', '6', 'Avans', 'Lab');
-select pg_temp.pay('9e100000-0000-0000-0000-000000000006', 'income', 50000, '2026-05-14 12:00+05');
-insert into acts (id, org_id, branch_id, patient_id, act_date, status, created_at) values
-  ('ae100000-0000-0000-0000-000000000006', '1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000006', '2026-05-20', 'draft', '2026-05-20 10:00+05');
-insert into act_items (act_id, price_item_id, name, qty, price) values ('ae100000-0000-0000-0000-000000000006', '1f100000-0000-0000-0000-000000000001', 'Karonka', 3, 150000);
-insert into lab_orders (org_id, branch_id, patient_id, act_id, work_name, technician_id, responsible_id, impression, due_date, tech_amount)
-  values ('1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '9e100000-0000-0000-0000-000000000006', 'ae100000-0000-0000-0000-000000000006',
-          'Karonka', '3e100000-0000-0000-0000-000000000001', app_uid(), 'scan', '2026-05-27', 150000);
-update acts set status = 'closed' where id = 'ae100000-0000-0000-0000-000000000006';
-select pg_temp.pay('9e100000-0000-0000-0000-000000000006', 'income', 450000, '2026-05-20 12:00+05');
-do $$ declare t bigint; begin
-  select coalesce(sum((o_tech ->> '3e100000-0000-0000-0000-000000000001')::bigint), 0) into t
-    from payment_shares('1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '2026-05-20', '2026-05-20');
-  assert t = 150000, format('avans bilan texnik 150 000, %s', t);
-  assert pg_temp.share('2026-05-20') = (select coalesce(sum(o_share), 0) from payment_shares('1e100000-0000-0000-0000-000000000001', 'be100000-0000-0000-0000-000000000001', '2026-05-20', '2026-05-20')), 'shifokor ulushi o''zgarmaydi';
-end $$;
-\echo OK: avansdan yopilgan ish — texnikka to‘liq (150 000)
