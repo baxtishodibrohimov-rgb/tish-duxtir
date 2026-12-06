@@ -229,7 +229,7 @@ export async function payrollRoutes(app: FastifyInstance) {
         ? await many(c, `select mm.id, mm.moved_at at, mm.kind, mm.amount, pt.full_name who, cb.name box, s.o_works works, s.o_base base, s.o_share share
                            from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
                            left join acts a on a.id = mm.act_id left join patients pt on pt.id = mm.patient_id join cashboxes cb on cb.id = mm.cashbox_id
-                          where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [m.org_id, q.branch_id, from, q.to, uid])
+                          where coalesce(mm.doctor_id, a.doctor_id) = $5 and s.o_base <> 'avans' order by mm.moved_at`, [m.org_id, q.branch_id, from, q.to, uid])
         : await many(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
                             and work_date between $3 and $4 and confirmed_at is not null order by work_date`, [m.org_id, q.branch_id, from, q.to, uid]);
       const [payments, invoices] = await Promise.all([
