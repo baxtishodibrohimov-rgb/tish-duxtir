@@ -155,13 +155,14 @@ function RecallBar({ p, canEdit }: { p: Patient; canEdit: boolean }) {
       <span className="grid h-[30px] w-[30px] flex-none place-items-center rounded-full bg-[#d97706] text-white"><Bell size={16} /></span>
       <span className="font-medium">Keyingi chaqirish:</span>
       {!edit && <>
-        {r ? <span><b>{dmy(r)}</b> <span className="text-sm text-sub">({days === 0 ? 'bugun' : days > 0 ? `${days} kundan keyin` : `${-days} kun o‘tdi`})</span></span>
+        {r ? <span><b>{dmy(r)}</b> <span className="text-sm text-sub">({days === 0 ? 'shu hafta' : days > 0 ? `${days} kundan keyin` : `${-days} kun o‘tdi`})</span></span>
           : <span className="text-sub">belgilanmagan</span>}
         <span className="flex-1" />
         {canEdit && <Button size="sm" onClick={() => { setEdit(true); setDate(r ?? ''); setMode(r ? 'date' : 'weeks'); }}><CalendarDays size={14} /> {r ? 'O‘zgartirish' : 'Belgilash'}</Button>}
         {canEdit && r && <button type="button" onClick={() => save.mutate(null)} aria-label="Chaqirish sanasini olib tashlash" title="Olib tashlash" className="grid h-8 w-8 place-items-center rounded text-sub hover:text-bad"><X size={16} /></button>}
       </>}
       {edit && <>
+        <button type="button" className={CH(false)} disabled={save.isPending} onClick={() => save.mutate(isoDate(new Date()))} title="Bugungi sana qo‘yiladi — shu haftaning chaqirish ro‘yxatiga tushadi">Shu hafta</button>
         <button type="button" className={CH(mode === 'weeks')} onClick={() => setMode('weeks')}>Necha haftadan keyin</button>
         <button type="button" className={CH(mode === 'date')} onClick={() => setMode('date')}>Aniq sana</button>
         {mode === 'weeks'
