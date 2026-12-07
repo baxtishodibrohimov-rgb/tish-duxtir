@@ -652,13 +652,13 @@ function AllParties({ onTech, onStaff, fixedKey }: { onTech: (id: string) => voi
   const inv = useList<Invoice>('counterparty_invoices', { branch_id: branch.id });
   const pays = useList<MoneyMove>('money_moves', { branch_id: branch.id, kind: 'expense', 'counterparty_id.not': null }, { limit: 5000 });
   const debts = useQuery({ queryKey: ['stock', 'debts', branch.id], queryFn: () => http.get<Debt[]>(`/api/stock/supplier-debts?branch_id=${branch.id}`) });
-  // Texnik: bemorlar to'lagan sari hisoblangan laboratoriya ulushi ham "bajarilgan"ga kiradi.
+  // Texnik: laboratoriya buyurtmalarining texnik narxi "bajarilgan"ga kiradi (qo'lda ochilgan hisoblar — inv).
   const techs = useQuery({ queryKey: ['lab', 'technicians', branch.id], queryFn: () => http.get<TechRow[]>(`/api/lab/technicians?branch_id=${branch.id}`) });
   // Shifokor / hamshira: avtomatik hisoblangan pul (1-dekabrdan) bilan.
   const ledD = useLedger('doctor'), ledA = useLedger('assistant');
   const led = (id: string) => ledD.data?.rows.find((r) => r.id === id) ?? ledA.data?.rows.find((r) => r.id === id);
   const doneOf0 = (id: string) => (inv.data ?? []).filter((x) => x.counterparty_id === id).reduce((a, x) => a + x.amount, 0) + (debts.data?.find((d) => d.counterparty_id === id)?.purchased ?? 0)
-    + (techs.data?.find((t) => t.id === id)?.earned ?? 0);
+    + (techs.data?.find((t) => t.id === id)?.planned ?? 0);
   const doneOf = (id: string) => led(id)?.done_all ?? doneOf0(id);
   const paidOf = (id: string) => led(id)?.paid_all ?? paidOf0(id);
   const paidOf0 = (id: string) => (pays.data ?? []).filter((x) => x.counterparty_id === id).reduce((a, x) => a + x.amount, 0);

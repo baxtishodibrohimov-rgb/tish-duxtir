@@ -77,10 +77,12 @@ async function buildReport(c: Db, org: string, branchId: string, cpId: string, p
     const orders = await many<any>(c, `select o.number, o.created_at, p.full_name who, o.work_name, o.tooth, o.tech_amount, coalesce(e.earned, 0) earned
                                          from lab_orders o join patients p on p.id = o.patient_id left join lab_order_earned e on e.order_id = o.id
                                         where o.technician_id = $1 and o.branch_id = $2 and o.status <> 'cancelled' order by o.number desc limit 500`, [cp.id, branchId]);
-    text += `Hisoblangan: ${som(s.earned)}\nBerilgan: ${som(s.paid)}\nQoldiq qarz: ${som(s.debt)}`;
+    text += `Umumiy ish: ${som(s.planned)}\n` + (s.invoices ? `Qo‘lda ochilgan hisob: ${som(s.invoices)}\n` : '')
+      + `Berilgan: ${som(s.paid)}\nQoldiq qarz: ${som(s.debt)}\n\nBemorlar to‘lagan qismi: ${som(s.earned)}\nSizga ajratib qo‘yilgan: ${som(s.held)}`;
     sheets.push({ name: 'Buyurtmalar', rows: [['№', 'Sana', 'Bemor', 'Ish', 'Tish', 'Texnik narxi', 'Hisoblangan'],
       ...orders.map((o) => [o.number, dmy(o.created_at), o.who, o.work_name, o.tooth ?? '', Number(o.tech_amount), Number(o.earned)])] });
-    sheets.push({ name: 'Balans', rows: [['Ko‘rsatkich', 'Summa'], ['Hisoblangan', s.earned], ['Berilgan', s.paid], ['Qoldiq qarz', s.debt]], bold: [0, 3] });
+    sheets.push({ name: 'Balans', rows: [['Ko‘rsatkich', 'Summa'], ['Umumiy ish', s.planned], ['Qo‘lda ochilgan hisob', s.invoices], ['Berilgan', s.paid], ['Qoldiq qarz', s.debt],
+      [], ['Bemorlar to‘lagan qismi', s.earned], ['Ajratib qo‘yilgan', s.held]], bold: [0, 4] });
   } else {
     return { text: `${orgName}\n${head}`, xlsx: null as Uint8Array | null, filename: '' };
   }

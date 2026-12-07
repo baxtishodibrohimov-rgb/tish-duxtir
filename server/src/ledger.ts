@@ -48,10 +48,28 @@ export async function staffLines(c: Db, org: string, branch: string, cp: { type:
                        and work_date between $3 and $4 and confirmed_at is not null order by work_date`, [org, branch, from, to, cp.member_user_id]);
 }
 
-/** Texnik: laboratoriya buyurtmalari bo'yicha hisoblangan, berilgan, qarz — filial bo'yicha. */
+/** Texnik: filial bo'yicha barcha ko'rsatkichlar (SQL bo'lagi: $1 — texnik, $2 — filial). */
+export const TECH_SQL = `
+  coalesce((select sum(o.tech_amount) from lab_orders o where o.technician_id = $1 and o.branch_id = $2 and o.status <> 'cancelled'), 0)::bigint planned,
+  coalesce((select sum(e.earned) from lab_order_earned e join lab_orders o on o.id = e.order_id where e.technician_id = $1 and o.branch_id = $2), 0)::bigint earned,
+  coalesce((select sum(amount) from counterparty_invoices where counterparty_id = $1 and branch_id = $2), 0)::bigint invoices,
+  coalesce((select sum(mm.amount) from money_moves mm join cashboxes cb on cb.id = mm.to_cashbox_id and cb.purpose = 'tech_fund'
+             where mm.counterparty_id = $1 and mm.kind = 'transfer' and mm.branch_id = $2), 0)::bigint reserved,
+  coalesce((select sum(mm.amount) from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id and cb.purpose = 'tech_fund'
+             where mm.counterparty_id = $1 and mm.kind = 'expense' and mm.branch_id = $2), 0)::bigint sent,
+  coalesce((select sum(amount) from money_moves where counterparty_id = $1 and kind = 'expense' and branch_id = $2), 0)::bigint paid`;
+
+export function techCalc(r: any) {
+  const n = (k: string) => Number(r[k] ?? 0);
+  return {
+    planned: n('planned'), earned: n('earned'), invoices: n('invoices'), reserved: n('reserved'), sent: n('sent'), paid: n('paid'),
+    to_reserve: Math.max(0, n('earned') - n('reserved')),            // bemor to'lagan, hali ajratilmagan
+    held: n('reserved') - n('sent'),                                   // ajratilgan, hali texnikka berilmagan
+    debt: n('planned') + n('invoices') - n('paid'),                    // klinika texnikdan qarz
+  };
+}
+
+/** Texnik: qarz, ajratilgan va h.k. — filial bo'yicha. */
 export async function techSummary(c: Db, branch: string, techId: string) {
-  const r = await one<any>(c, `select
-      coalesce((select sum(e.earned) from lab_order_earned e join lab_orders o on o.id = e.order_id where e.technician_id = $1 and o.branch_id = $2), 0)::bigint earned,
-      coalesce((select sum(amount) from money_moves where counterparty_id = $1 and kind = 'expense' and branch_id = $2), 0)::bigint paid`, [techId, branch]);
-  return { earned: Number(r.earned), paid: Number(r.paid), debt: Number(r.earned) - Number(r.paid) };
+  return techCalc(await one<any>(c, `select ${TECH_SQL}`, [techId, branch]));
 }

@@ -15,7 +15,8 @@ export interface LabAlert {
   id: string; number: number; status: LabStatus; work_name: string; tooth: string | null; due_date: string; responsible_id: string; patient_id: string;
   patient_name: string; technician_name: string; responsible_name: string | null; kind: 'send' | 'soon' | 'overdue' | 'ready'; days_left: number; can_drive: boolean;
 }
-export interface TechRow { id: string; name: string; phone: string | null; archived: boolean; orders: number; active: number; planned: number; earned: number; paid: number }
+export interface TechSum { planned: number; earned: number; invoices: number; reserved: number; sent: number; paid: number; to_reserve: number; held: number; debt: number }
+export interface TechRow extends Partial<TechSum> { id: string; name: string; phone: string | null; archived: boolean; orders: number; active: number }
 
 /** Kanban tartibi (bekor qilinganlar alohida). */
 export const LAB_FLOW: LabStatus[] = ['to_send', 'at_lab', 'remake', 'ready', 'delivered'];

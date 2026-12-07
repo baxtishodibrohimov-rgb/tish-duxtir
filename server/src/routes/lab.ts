@@ -6,6 +6,8 @@ import { tx, one, many, type Db } from '../db.js';
 import { requireMember } from '../auth.js';
 import { can, type MemberCtx } from '../perms.js';
 import { bad, forbidden, notFound } from '../errors.js';
+import { TECH_SQL, techCalc } from '../ledger.js';
+import { notifyPayout } from './telegram.js';
 
 export const LAB_STATUSES = ['to_send', 'at_lab', 'remake', 'ready', 'delivered', 'cancelled'] as const;
 
@@ -180,20 +182,22 @@ export async function labRoutes(app: FastifyInstance) {
   app.get<{ Querystring: Record<string, string> }>('/api/lab/technicians', async (req) => {
     const m = requireMember(req);
     if (!can(m, 'cashbox.view') && !can(m, 'patients.view')) throw forbidden();
-    const br = branchOf(m, req.query.branch_id);
+    const br = branchOf(m, req.query.branch_id) ?? m.branch_ids[0];
     // Kassa ruxsati yo'q (masalan shifokor) — faqat ro'yxat (buyurtma oynasidagi tanlov uchun), summalarsiz.
     const money = can(m, 'cashbox.view');
-    return tx(m.user_id, async (c) => (await many<any>(c, `
-      select k.id, k.name, k.phone, k.archived,
-             (select count(*) from lab_orders o where o.technician_id = k.id and o.status <> 'cancelled' and ($2::uuid is null or o.branch_id = $2))::int orders,
-             (select count(*) from lab_orders o where o.technician_id = k.id and o.status in ('to_send', 'at_lab', 'remake', 'ready') and ($2::uuid is null or o.branch_id = $2))::int active,
-             coalesce((select sum(o.tech_amount) from lab_orders o where o.technician_id = k.id and o.status <> 'cancelled' and ($2::uuid is null or o.branch_id = $2)), 0)::bigint planned,
-             coalesce((select sum(e.earned) from lab_order_earned e join lab_orders o on o.id = e.order_id where e.technician_id = k.id and ($2::uuid is null or o.branch_id = $2)), 0)::bigint earned,
-             coalesce((select sum(mm.amount) from money_moves mm where mm.counterparty_id = k.id and mm.kind = 'expense' and ($2::uuid is null or mm.branch_id = $2)), 0)::bigint paid
-        from counterparties k
-       where k.org_id = $1 and k.type = 'technician'
-       order by k.archived, k.name`, [m.org_id, br])).map((r) => (money ? r : { ...r, planned: 0, earned: 0, paid: 0 })));
+    return tx(m.user_id, async (c) => {
+      const ks = await many<any>(c, `
+        select k.id, k.name, k.phone, k.archived,
+               (select count(*) from lab_orders o where o.technician_id = k.id and o.status <> 'cancelled' and o.branch_id = $2)::int orders,
+               (select count(*) from lab_orders o where o.technician_id = k.id and o.status in ('to_send', 'at_lab', 'remake', 'ready') and o.branch_id = $2)::int active
+          from counterparties k where k.org_id = $1 and k.type = 'technician' order by k.archived, k.name`, [m.org_id, br]);
+      if (!money) return ks;
+      const out = [];
+      for (const k of ks) out.push({ ...k, ...techCalc(await one<any>(c, `select ${TECH_SQL}`, [k.id, br])) });
+      return out;
+    });
   });
+
 
   app.get<{ Params: { id: string }; Querystring: Record<string, string> }>('/api/lab/technicians/:id', async (req) => {
     const m = requireMember(req);
@@ -204,12 +208,62 @@ export async function labRoutes(app: FastifyInstance) {
       if (!k) throw notFound('Texnik topilmadi');
       const [orders, payments] = await Promise.all([
         many(c, `${ORDER_SELECT} where o.technician_id = $1 and o.org_id = $2 and ($3::uuid is null or o.branch_id = $3) order by o.number desc`, [k.id, m.org_id, br]),
-        many(c, `select mm.id, mm.moved_at, mm.amount, mm.note, cb.name box,
+        many(c, `select mm.id, mm.moved_at, mm.amount, mm.note, cb.name box, cb.purpose = 'tech_fund' as from_fund,
                         (select full_name from members where user_id = mm.created_by and org_id = mm.org_id) by_name
                    from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id
                   where mm.counterparty_id = $1 and mm.kind = 'expense' and ($2::uuid is null or mm.branch_id = $2) order by mm.moved_at desc`, [k.id, br]),
       ]);
-      return { ...k, orders, payments };
+      const sum = br ? techCalc(await one<any>(c, `select ${TECH_SQL}`, [k.id, br])) : null;
+      const reserves = await many(c, `select mm.id, mm.moved_at, mm.amount, mm.note, cb.name box from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id
+                                        join cashboxes f on f.id = mm.to_cashbox_id and f.purpose = 'tech_fund'
+                                       where mm.counterparty_id = $1 and mm.kind = 'transfer' and ($2::uuid is null or mm.branch_id = $2) order by mm.moved_at desc`, [k.id, br]);
+      const invoices = await many(c, `select id, inv_date::text inv_date, description, amount from counterparty_invoices
+                                       where counterparty_id = $1 and ($2::uuid is null or branch_id = $2) order by inv_date desc`, [k.id, br]);
+      return { ...k, orders, payments, reserves, invoices, sum };
     });
+  });
+
+  // ---------- Texnik puli: ajratish va jo'natish ----------
+  const fundBox = async (c: Db, org: string, branch: string) => {
+    const f = await one<any>(c, `select id from cashboxes where branch_id = $1 and purpose = 'tech_fund'`, [branch]);
+    if (f) return f.id as string;
+    return (await one<any>(c, `insert into cashboxes (org_id, branch_id, name, method, position, purpose) values ($1, $2, 'Texnik puli', 'cash', 99, 'tech_fund') returning id`, [org, branch]))!.id as string;
+  };
+  const Move = z.object({ branch_id: z.string().uuid(), amount: z.number().int().positive(), moved_at: z.string().datetime({ offset: true }).optional(), note: z.string().max(300).optional() });
+
+  // Pul ajratish: tanlangan kassadan "Texnik puli" kassasiga (shu texnik nomidan).
+  app.post<{ Params: { id: string } }>('/api/lab/technicians/:id/reserve', async (req) => {
+    const m = requireMember(req);
+    const b = Move.extend({ from_cashbox_id: z.string().uuid() }).parse(req.body);
+    if (!can(m, 'cashbox.edit', b.branch_id)) throw forbidden();
+    return tx(m.user_id, async (c) => {
+      const k = await one(c, `select 1 from counterparties where id = $1 and org_id = $2 and type = 'technician'`, [req.params.id, m.org_id]);
+      if (!k) throw notFound('Texnik topilmadi');
+      const fund = await fundBox(c, m.org_id, b.branch_id);
+      const src = await one(c, `select 1 from cashboxes where id = $1 and branch_id = $2 and purpose is null`, [b.from_cashbox_id, b.branch_id]);
+      if (!src) throw bad('Kassani tanlang');
+      return one(c, `insert into money_moves (org_id, branch_id, kind, cashbox_id, to_cashbox_id, amount, counterparty_id, note, moved_at, created_by)
+                     values ($1, $2, 'transfer', $3, $4, $5, $6, $7, coalesce($8::timestamptz, now()), $9) returning id`,
+        [m.org_id, b.branch_id, b.from_cashbox_id, fund, b.amount, req.params.id, b.note?.trim() || 'Texnikka ajratildi', b.moved_at ?? null, m.user_id]);
+    });
+  });
+
+  // Ajratilgan pulni jo'natish: "Texnik puli" kassasidan texnikka.
+  app.post<{ Params: { id: string } }>('/api/lab/technicians/:id/send', async (req) => {
+    const m = requireMember(req);
+    const b = Move.parse(req.body);
+    if (!can(m, 'cashbox.edit', b.branch_id)) throw forbidden();
+    const r = await tx(m.user_id, async (c) => {
+      const k = await one(c, `select 1 from counterparties where id = $1 and org_id = $2 and type = 'technician'`, [req.params.id, m.org_id]);
+      if (!k) throw notFound('Texnik topilmadi');
+      const s = techCalc(await one<any>(c, `select ${TECH_SQL}`, [req.params.id, b.branch_id]));
+      if (b.amount > s.held) throw bad(`Ajratilgan pul yetmaydi: ${s.held.toLocaleString('ru-RU')} so‘m bor`);
+      const fund = await fundBox(c, m.org_id, b.branch_id);
+      return one<any>(c, `insert into money_moves (org_id, branch_id, kind, cashbox_id, amount, counterparty_id, note, moved_at, created_by)
+                          values ($1, $2, 'expense', $3, $4, $5, $6, coalesce($7::timestamptz, now()), $8) returning id`,
+        [m.org_id, b.branch_id, fund, b.amount, req.params.id, b.note?.trim() || 'Ajratilgan pul texnikka berildi', b.moved_at ?? null, m.user_id]);
+    });
+    void notifyPayout(r!.id);
+    return r;
   });
 }
