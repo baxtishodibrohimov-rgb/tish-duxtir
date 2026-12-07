@@ -1,5 +1,5 @@
 -- =====================================================================
--- Shifokorlarga kunlik Telegram hisobot: kassa yopilganda (yopilmasa — 23:00 da) yuboriladi.
+-- Shifokorlarga kunlik Telegram hisobot: faqat kassa yopilganda yuboriladi (Excel).
 --   Har bir shifokor, filial va kun uchun bitta yozuv — ikki marta yuborilmaydi.
 -- =====================================================================
 create table if not exists tg_daily_sent (

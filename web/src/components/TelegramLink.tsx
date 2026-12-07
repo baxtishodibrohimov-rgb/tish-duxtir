@@ -24,7 +24,7 @@ export function TelegramLink({ cpId }: { cpId: string }) {
   return (
     <>
       {k.telegram_chat_id ? (
-        <span className={`${BTN} border-[#bae6fd] bg-[#f0f9ff] text-[#0369a1]`} title="Pul berilganda va shifokorga har kuni kassa yopilganda shu Telegramga hisobot boradi">
+        <span className={`${BTN} border-[#bae6fd] bg-[#f0f9ff] text-[#0369a1]`} title="Pul berilganda va shifokorga kassa yopilganda (Excel) shu Telegramga hisobot boradi">
           <Send size={14} /> {k.telegram_name ?? 'Telegram ulangan'}
           <button type="button" onClick={() => { if (confirm('Telegram uzilsinmi?')) unlink.mutate(undefined); }} aria-label="Telegramni uzish" title="Uzish" className="ml-1 text-sub hover:text-bad"><Unlink size={14} /></button>
         </span>
