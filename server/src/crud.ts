@@ -111,7 +111,11 @@ const R: Record<string, Resource> = {
   calc_cards: { table: 'calc_cards', scope: 'org', read: 'warehouse.view', write: 'warehouse.admin',
     columns: ['price_item_id', 'product_id', 'qty', 'group_id', 'position'], filters: ['price_item_id', 'product_id', 'group_id'], order: 'price_item_id, position' },
   work_mat_groups: { table: 'work_mat_groups', scope: 'org', read: null, write: 'warehouse.admin',
-    columns: ['price_item_id', 'name', 'position'], filters: ['price_item_id'], order: 'price_item_id, position' },
+    columns: ['price_item_id', 'name', 'position', 'mat_group_id'], filters: ['price_item_id', 'mat_group_id'], order: 'price_item_id, position' },
+  mat_groups: { table: 'mat_groups', scope: 'org', read: null, write: 'warehouse.admin',
+    columns: ['name', 'position'], filters: [], order: 'position, name' },
+  mat_group_items: { table: 'mat_group_items', scope: 'org', read: null, write: 'warehouse.admin',
+    columns: ['mat_group_id', 'product_id', 'qty', 'position'], filters: ['mat_group_id', 'product_id'], order: 'mat_group_id, position' },
   stock_docs: { table: 'stock_docs', scope: 'org', read: 'warehouse.view', write: 'warehouse.edit',
     columns: ['type', 'doc_date', 'warehouse_id', 'to_warehouse_id', 'counterparty_id', 'responsible_id', 'reason', 'note'],
     filters: ['type', 'status', 'warehouse_id', 'to_warehouse_id', 'counterparty_id', 'responsible_id', 'doc_date', 'act_id'],
@@ -128,7 +132,7 @@ const REFS: Record<string, string> = {
   act_id: 'acts', price_item_id: 'price_items', plan_id: 'treatment_plans', record_id: 'treatment_records',
   cashbox_id: 'cashboxes', to_cashbox_id: 'cashboxes', counterparty_id: 'counterparties', stock_doc_id: 'stock_docs',
   warehouse_id: 'warehouses', to_warehouse_id: 'warehouses', product_id: 'products', brand_id: 'brands',
-  parent_id: 'product_categories', member_id: 'members', doc_id: 'stock_docs', photo_file_id: 'record_files', group_id: 'work_mat_groups', type_id: 'counterparty_types',
+  parent_id: 'product_categories', member_id: 'members', doc_id: 'stock_docs', photo_file_id: 'record_files', group_id: 'work_mat_groups', mat_group_id: 'mat_groups', type_id: 'counterparty_types',
 };
 const CATEGORY_REF: Record<string, string> = {
   price_items: 'price_categories', products: 'product_categories', money_moves: 'expense_categories',

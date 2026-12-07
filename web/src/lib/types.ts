@@ -119,7 +119,9 @@ export interface TreatmentRecord {
   tooth: string | null; diagnosis: string | null; description: string | null; created_at: string;
 }
 export interface CalcCard { id: string; org_id: string; price_item_id: string; product_id: string; qty: number; group_id: string | null; position: number }
-export interface WorkMatGroup { id: string; org_id: string; price_item_id: string; name: string; position: number }
+export interface WorkMatGroup { id: string; org_id: string; price_item_id: string; name: string; position: number; mat_group_id?: string | null }
+export interface MatGroup { id: string; org_id: string; name: string; position: number }
+export interface MatGroupItem { id: string; org_id: string; mat_group_id: string; product_id: string; qty: number; position: number }
 export interface Reminder {
   id: string; org_id: string; patient_id: string | null; assigned_to: string | null; remind_at: string; comment: string | null;
   status: 'planned' | 'sent' | 'cancelled' | 'done'; audience: 'me' | 'admins' | 'owners'; created_by: string | null; created_at: string;

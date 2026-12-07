@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState } from 'react';
 import { useOrg } from '@/lib/auth';
-import { ArrowDown, ArrowUp, Copy, FolderPlus, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Copy, ExternalLink, FolderPlus, Layers, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { useList } from '@/lib/hooks';
+import { navigate } from '@/lib/router';
 import { db } from '@/lib/api';
 import { useAction, byId } from '@/lib/hooks';
 import { fold, qty as fq } from '@/lib/format';
-import type { Brand, CalcCard, PriceItem, Product, WorkMatGroup } from '@/lib/types';
+import type { Brand, CalcCard, MatGroup, MatGroupItem, PriceItem, Product, WorkMatGroup } from '@/lib/types';
 import { ProductThumb } from '@/components/ProductThumb';
 import { Modal, cx } from '@/components/ui';
 import { ProductModal } from '@/pages/warehouse/WhSettings';
@@ -27,6 +29,7 @@ export function WorkMaterials({ work, allWorks, products, brands, cards, groups 
   const [picker, setPicker] = useState<string | null>(null);
   const [creating, setCreating] = useState<{ name: string; group: string | null } | null>(null);
   const [copyOpen, setCopyOpen] = useState(false);
+  const [whOpen, setWhOpen] = useState(false);
   const { can } = useOrg();
   const [q, setQ] = useState('');
   const [newGroup, setNewGroup] = useState('');
@@ -125,7 +128,7 @@ export function WorkMaterials({ work, allWorks, products, brands, cards, groups 
                   <input autoFocus aria-label="Guruh nomi" value={ren.name} onChange={(e) => setRen({ id: g.id, name: e.target.value })} onBlur={() => ren.name.trim() && ren.name.trim() !== g.name ? renGroup.mutate({ id: g.id, name: ren.name.trim() }) : setRen(null)}
                     className="h-8 flex-1 rounded-md border border-primary px-2 text-sm" />
                 </form>
-              ) : <span className="flex-1 text-sm font-semibold">{g.name} <span className="font-normal text-sub">· {list.length}</span></span>}
+              ) : <span className="flex-1 text-sm font-semibold">{g.name} <span className="font-normal text-sub">· {list.length}</span>{g.mat_group_id && <span className="ml-1.5 rounded bg-[#f3e8ff] px-1.5 py-0.5 text-[11px] font-medium text-[#7c3aed]">ombordan</span>}</span>}
               <button type="button" onClick={() => setPicker(picker === g.id ? null : g.id)} aria-label={`${g.name}: material qo‘shish`} title="Shu guruhga material qo‘shish"
                 className={cx('grid h-7 w-7 place-items-center rounded', picker === g.id ? 'bg-primary text-white' : 'text-primary hover:bg-white')}><Plus size={16} /></button>
               <button type="button" onClick={() => setRen({ id: g.id, name: g.name })} aria-label={`${g.name}: nomini o‘zgartirish`} title="Nomini o‘zgartirish" className="grid h-7 w-7 place-items-center rounded text-sub hover:bg-white"><Pencil size={14} /></button>
@@ -165,12 +168,15 @@ export function WorkMaterials({ work, allWorks, products, brands, cards, groups 
 
       {picker === 'free' ? pickerBox(null, 'Guruhsiz') : (
         <div className="flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => setWhOpen(true)} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#7c3aed] px-3.5 text-sm font-medium text-white"><Layers size={15} /> Ombor guruhidan qo‘shish</button>
           <button type="button" onClick={() => setPicker('free')} className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-sm font-medium text-white"><Plus size={15} /> Material qo‘shish</button>
+          <button type="button" onClick={() => navigate('/warehouse?tab=settings&ws=groups')} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line bg-white px-3 text-sm hover:bg-muted" title="Ombor → Sozlamalar → Material guruhlari"><ExternalLink size={14} /> Ombor guruhlari</button>
           {hasOthers && (
             <button type="button" onClick={() => setCopyOpen(true)} className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-line bg-white px-3 text-sm hover:bg-muted"><Copy size={14} /> Guruh nusxalash</button>
           )}
         </div>
       )}
+      {whOpen && <FromWhGroup work={work} cards={cards} groups={groups} products={products} brands={brands} onClose={() => setWhOpen(false)} />}
       {copyOpen && <CopyGroups work={work} allWorks={allWorks} cards={cards} groups={groups} products={products} onClose={() => setCopyOpen(false)} />}
       {creating && <NewMaterial name={creating.name} onClose={() => setCreating(null)} onSaved={(p) => addMat.mutate({ pid: p.id, group: creating.group })} />}
       <p className="m-0 text-xs text-sub">Materiallarni belgilab guruhlarga ajrating (masalan «Anesteziya», «Izolyatsiya»). Shifokor «Material xarajat»da guruhlarni shu tartibda birin-ketin ko‘radi va keraklisini tanlaydi. Miqdor — odatiy qiymat, shifokor o‘zgartira oladi.</p>
@@ -270,6 +276,81 @@ function CopyGroups({ work, allWorks, cards, groups, products, onClose }: {
         ))}
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/**
+ * Ombor guruhidan qo'shish: guruh tanlanadi, ichidan keraklilari belgilanadi va ishga qo'shiladi.
+ * Ishda shu ombor guruhidan tuzilgan guruh bo'lsa — o'shanga, bo'lmasa yangi guruh (nomi ombor guruhi nomi). Ishda bor material takrorlanmaydi.
+ */
+function FromWhGroup({ work, cards, groups, products, brands, onClose }: {
+  work: PriceItem; cards: CalcCard[]; groups: WorkMatGroup[]; products: Product[]; brands: Brand[]; onClose: () => void;
+}) {
+  const mg = useList<MatGroup>('mat_groups');
+  const mi = useList<MatGroupItem>('mat_group_items');
+  const pm = byId(products), bm = byId(brands);
+  const [gid, setGid] = useState<string | null>(null);
+  const [pick, setPick] = useState<Set<string>>(new Set());
+  const mats = cards.filter((c) => c.price_item_id === work.id);
+  const grs = groups.filter((g) => g.price_item_id === work.id);
+  const gs = (mg.data ?? []).slice().sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
+  const g = gs.find((x) => x.id === gid);
+  const items = (mi.data ?? []).filter((i) => i.mat_group_id === gid).sort((a, b) => a.position - b.position);
+  const inWork = (pid: string) => mats.some((m) => m.product_id === pid);
+  const free = items.filter((i) => !inWork(i.product_id));
+  const toggle = (id: string) => { const s = new Set(pick); if (s.has(id)) s.delete(id); else s.add(id); setPick(s); };
+  const add = useAction(async () => {
+    let target = grs.find((x) => x.mat_group_id === g!.id)?.id;
+    if (!target) target = (await db.insert<WorkMatGroup>('work_mat_groups', { price_item_id: work.id, name: g!.name, mat_group_id: g!.id, position: grs.length ? Math.max(...grs.map((x) => x.position)) + 1 : 0 })).id;
+    let p = mats.length ? Math.max(...mats.map((m) => m.position)) + 1 : 0;
+    const rows = free.filter((i) => pick.has(i.id)).map((i) => ({ price_item_id: work.id, product_id: i.product_id, qty: i.qty, group_id: target, position: p++ }));
+    if (rows.length) await db.insertMany('calc_cards', rows);
+    return rows.length;
+  }, { ...INV, success: 'Qo‘shildi', onDone: onClose });
+  return (
+    <Modal open onClose={onClose} title={g ? `«${g.name}» → «${work.name}»` : `«${work.name}» ga ombor guruhidan qo‘shish`} width={600}
+      footer={g ? <>
+        <button type="button" onClick={() => { setGid(null); setPick(new Set()); }} className="mr-auto h-9 rounded-lg border border-line px-3 text-sm">← Guruhlar</button>
+        <button type="button" disabled={!pick.size || add.isPending} onClick={() => add.mutate(undefined)} className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-sm font-medium text-white disabled:opacity-50"><Plus size={14} /> {pick.size} ta qo‘shish</button>
+      </> : <button type="button" onClick={onClose} className="h-9 rounded-lg border border-line px-3 text-sm">Yopish</button>}>
+      {!g ? (
+        <div className="flex flex-col gap-2">
+          {gs.length === 0 && <div className="p-4 text-center text-sm text-sub">Omborda hali guruh yo‘q. Ombor → Sozlamalar → Material guruhlari bo‘limida tuzing.</div>}
+          {gs.map((x) => {
+            const n = (mi.data ?? []).filter((i) => i.mat_group_id === x.id).length;
+            const linked = grs.some((w) => w.mat_group_id === x.id);
+            return (
+              <button key={x.id} type="button" onClick={() => { setGid(x.id); setPick(new Set()); }} className="flex items-center gap-3 rounded-lg border border-line px-3 py-2.5 text-left hover:border-primary hover:bg-primary-soft/40">
+                <Layers size={18} className="text-[#7c3aed]" />
+                <span className="flex-1"><span className="font-medium">{x.name}</span> <span className="text-sm text-sub">· {n} ta material</span></span>
+                {linked && <span className="text-xs text-sub">bu ishda bor</span>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-3 text-sm">
+            <span className="text-sub">Keraklilarini belgilang</span><span className="flex-1" />
+            {free.length > 0 && <button type="button" className="text-primary" onClick={() => setPick(pick.size === free.length ? new Set() : new Set(free.map((i) => i.id)))}>{pick.size === free.length ? 'Belgini olib tashlash' : 'Hammasini belgilash'}</button>}
+          </div>
+          <div className="max-h-[min(58vh,520px)] overflow-y-auto rounded-lg border border-line">
+            {items.length === 0 && <div className="p-4 text-sm text-sub">Guruh bo‘sh</div>}
+            {items.map((i) => {
+              const p = pm.get(i.product_id), has = inWork(i.product_id);
+              return (
+                <label key={i.id} className={cx('flex items-center gap-2.5 border-t border-muted px-3 py-1.5 first:border-t-0', has ? 'opacity-50' : 'cursor-pointer', pick.has(i.id) && 'bg-primary-soft/50')}>
+                  <input type="checkbox" disabled={has} checked={pick.has(i.id)} onChange={() => toggle(i.id)} className="h-4 w-4 accent-[var(--color-primary)]" />
+                  <ProductThumb id={i.product_id} path={p?.image_path} size={32} />
+                  <span className="min-w-0 flex-1 text-sm">{p?.name ?? '—'}{p?.brand_id && <span className="text-xs text-sub"> · {bm.get(p.brand_id)?.name}</span>}</span>
+                  <span className="text-sm text-sub tabular-nums">{has ? 'ishda bor' : `${fq(i.qty)} ${p?.unit ?? ''}`}</span>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }

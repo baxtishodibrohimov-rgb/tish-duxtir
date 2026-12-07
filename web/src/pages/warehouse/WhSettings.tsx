@@ -10,21 +10,24 @@ import { ProductThumb, productImageUrl } from '@/components/ProductThumb';
 import { Button, Card, Confirm, Empty, Field, Input, Modal, Select, Switch, Textarea, UnderTabs, cx } from '@/components/ui';
 import type { WhCtx } from './common';
 import { downloadCsv } from './Docs';
+import { MatGroups } from './MatGroups';
+import { useQueryParam } from '@/lib/router';
 
-type S = 'wh' | 'brands' | 'products' | 'suppliers' | 'writeoff';
+type S = 'wh' | 'brands' | 'products' | 'groups' | 'suppliers' | 'writeoff';
 const TABS: { key: S; label: string }[] = [
-  { key: 'wh', label: 'Omborlar' }, { key: 'brands', label: 'Brendlar' }, { key: 'products', label: 'Tovarlar' },
+  { key: 'wh', label: 'Omborlar' }, { key: 'brands', label: 'Brendlar' }, { key: 'products', label: 'Tovarlar' }, { key: 'groups', label: 'Material guruhlari' },
   { key: 'suppliers', label: 'Kontragentlar' }, { key: 'writeoff', label: 'Material chiqarish' },
 ];
 
 export function WhSettings({ wh }: { wh: WhCtx }) {
-  const [s, setS] = useState<S>('wh');
+  const [s, setS] = useQueryParam<S>('ws', 'wh');
   return (
     <div className="flex flex-col gap-4">
       <UnderTabs tabs={TABS} value={s} onChange={setS} />
       {s === 'wh' && <Warehouses wh={wh} />}
       {s === 'brands' && <Brands />}
       {s === 'products' && <Products wh={wh} />}
+      {s === 'groups' && <MatGroups />}
       {s === 'suppliers' && <Suppliers />}
       {s === 'writeoff' && <WriteoffSettings wh={wh} />}
     </div>
