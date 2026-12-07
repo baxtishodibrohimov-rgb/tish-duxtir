@@ -18,7 +18,7 @@ const hmT = (s: string | Date) => new Date(s).toLocaleTimeString('ru-RU', { hour
 export const tashkentNow = async () => (await one<any>(pool, `select ((now() at time zone 'Asia/Tashkent')::date)::text d,
   extract(hour from now() at time zone 'Asia/Tashkent')::int h, extract(isodow from now() at time zone 'Asia/Tashkent')::int dow`))!;
 
-interface Row { patient_id: string; branch_id: string | null; full_name: string; phone: string | null; card_number: string; months: number; due: string; wk: string; late: boolean; next_visit: string | null }
+interface Row { patient_id: string; branch_id: string | null; full_name: string; phone: string | null; card_number: string; months: number | null; due: string; wk: string; late: boolean; next_visit: string | null }
 
 export async function recallRows(org: string, today: string) {
   const [rows, tomorrow, branches] = await Promise.all([
@@ -31,7 +31,7 @@ export async function recallRows(org: string, today: string) {
 }
 
 const line = (r: Row, i: number, bn: (id: string | null) => string) =>
-  `${i + 1}. ${r.full_name} — ${phone(r.phone)} — ${dm(r.due)} (${r.months} oy)${bn(r.branch_id) ? ` · ${bn(r.branch_id)}` : ''}${r.late ? ' ⚠️ 3 haftadan keyinga yozilgan' : ''}`;
+  `${i + 1}. ${r.full_name} — ${phone(r.phone)} — ${dm(r.due)} (${r.months ? `${r.months} oy` : 'belgilangan sana'})${bn(r.branch_id) ? ` · ${bn(r.branch_id)}` : ''}${r.late ? ' ⚠️ 3 haftadan keyinga yozilgan' : ''}`;
 
 /** Xabar matnlari. kind: weekly (yakshanba), daily (hali yozilmaganlar), tomorrow. */
 export async function buildRecall(org: string, today: string, kind: 'weekly' | 'daily' | 'tomorrow') {

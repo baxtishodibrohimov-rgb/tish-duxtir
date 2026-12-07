@@ -29,3 +29,17 @@ do $$ begin
   assert (select count(*) from recall_list('1f100000-0000-0000-0000-000000000001', '2026-02-01')) = 1, 'faqat A qoldi';
 end $$;
 \echo OK: chaqirish ro‘yxati — yakshanbadan, statussiz chiqmaydi, 2 hafta ichida yozilsa chiqadi, kech yozilsa qoladi
+-- Qo'lda belgilangan chaqirish sanasi: tashrifsiz bemor ham ro'yxatga tushadi; qabulga yozilsa chiqadi.
+do $$ declare o uuid; pid uuid; n int; begin
+  select org_id into o from patients limit 1;
+  insert into patients (org_id, last_name, first_name, recall_on) values (o, 'Qolda', 'Sana', current_date + 3) returning id into pid;
+  select count(*) into n from recall_list(o, current_date + 3) r where r.patient_id = pid and r.months is null;
+  assert n = 1, 'qo''lda sana — ro''yxatda';
+  select count(*) into n from recall_list(o, current_date - 30) r where r.patient_id = pid;
+  assert n = 0, 'hali erta — ro''yxatda yo''q';
+  insert into visits (org_id, branch_id, patient_id, starts_at, ends_at, status)
+    select o, (select id from branches where org_id = o limit 1), pid, now() + interval '4 days', now() + interval '4 days 30 minutes', 'planned';
+  select count(*) into n from recall_list(o, current_date + 3) r where r.patient_id = pid;
+  assert n = 0, 'qabulga yozildi — chiqdi';
+end $$;
+\echo OK: qo‘lda belgilangan chaqirish sanasi

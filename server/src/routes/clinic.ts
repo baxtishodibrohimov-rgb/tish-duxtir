@@ -92,6 +92,30 @@ export async function clinicRoutes(app: FastifyInstance) {
     return tx(m.user_id, (c) => many(c, 'select patient_id, billed, paid from patient_balances where org_id = $1 and patient_id = any($2)', [m.org_id, ids]));
   });
 
+  // Bemorlarni ro'yxatdan qo'shish (Excel / nusxa): faqat ism-familiya. Bazada bor ism — o'tkazib yuboriladi.
+  app.post('/api/patients/import', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'patients.edit')) throw forbidden();
+    const b = z.object({ branch_id: z.string().uuid(), names: z.array(z.string().max(200)).min(1).max(5000) }).parse(req.body);
+    if (!m.branch_ids.includes(b.branch_id)) throw forbidden();
+    const key = (s: string) => s.toLowerCase().replace(/[ʻʼ‘’`']/g, "'").replace(/\s+/g, ' ').trim();
+    return tx(m.user_id, async (c) => {
+      const have = new Set((await many<any>(c, 'select full_name from patients where org_id = $1 and deleted_at is null', [m.org_id])).map((r) => key(r.full_name)));
+      const added: string[] = [], skipped: string[] = [];
+      for (const raw of b.names) {
+        const parts = raw.replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+        if (!parts.length) continue;
+        const name = parts.join(' ');
+        if (have.has(key(name))) { skipped.push(name); continue; }
+        have.add(key(name));
+        await c.query(`insert into patients (org_id, home_branch_id, last_name, first_name, middle_name, created_by) values ($1, $2, $3, $4, $5, $6)`,
+          [m.org_id, b.branch_id, parts[0], parts[1] ?? '', parts.slice(2).join(' '), m.user_id]);
+        added.push(name);
+      }
+      return { added: added.length, skipped };
+    });
+  });
+
   // ---------- Kassa ----------
   app.get<{ Querystring: Record<string, string> }>('/api/cash/summary', async (req) => {
     const m = requireMember(req);

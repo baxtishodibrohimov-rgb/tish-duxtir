@@ -138,6 +138,44 @@ function TasksTab({ p }: { p: Patient }) {
 interface Note { id: string; patient_id: string; note_date: string; text: string; created_by: string | null }
 type Item = { kind: 'visit'; at: string; v: Visit } | { kind: 'note'; at: string; n: Note } | { kind: 'rem'; at: string; r: Reminder };
 
+/** Keyingi chaqirish sanasi: aniq sana yoki "N haftadan keyin". Telegram'dagi "Bemor chaqirish" ro'yxatiga shu sanada tushadi. */
+function RecallBar({ p, canEdit }: { p: Patient; canEdit: boolean }) {
+  const [edit, setEdit] = useState(false);
+  const [mode, setMode] = useState<'date' | 'weeks'>('weeks');
+  const [date, setDate] = useState('');
+  const [weeks, setWeeks] = useState('');
+  const target = mode === 'date' ? date : weeks && Number(weeks) > 0 ? isoDate(new Date(Date.now() + Number(weeks) * 7 * 86400000)) : '';
+  const save = useAction((v: string | null) => db.update('patients', p.id, { recall_on: v }),
+    { invalidate: ['patients'], success: 'Saqlandi', onDone: () => { setEdit(false); setDate(''); setWeeks(''); } });
+  const r = p.recall_on ?? null;
+  const days = r ? Math.round((+new Date(`${r}T00:00:00`) - +new Date(`${isoDate(new Date())}T00:00:00`)) / 86400000) : 0;
+  const CH = (on: boolean) => cx('h-9 rounded-md px-3 text-sm', on ? 'bg-primary text-white' : 'border border-line bg-white');
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-[3px] border border-[#fde68a] bg-[#fffbeb] px-2.5 py-1.5 text-[15px] lg:col-span-1">
+      <span className="grid h-[30px] w-[30px] flex-none place-items-center rounded-full bg-[#d97706] text-white"><Bell size={16} /></span>
+      <span className="font-medium">Keyingi chaqirish:</span>
+      {!edit && <>
+        {r ? <span><b>{dmy(r)}</b> <span className="text-sm text-sub">({days === 0 ? 'bugun' : days > 0 ? `${days} kundan keyin` : `${-days} kun o‘tdi`})</span></span>
+          : <span className="text-sub">belgilanmagan</span>}
+        <span className="flex-1" />
+        {canEdit && <Button size="sm" onClick={() => { setEdit(true); setDate(r ?? ''); setMode(r ? 'date' : 'weeks'); }}><CalendarDays size={14} /> {r ? 'O‘zgartirish' : 'Belgilash'}</Button>}
+        {canEdit && r && <button type="button" onClick={() => save.mutate(null)} aria-label="Chaqirish sanasini olib tashlash" title="Olib tashlash" className="grid h-8 w-8 place-items-center rounded text-sub hover:text-bad"><X size={16} /></button>}
+      </>}
+      {edit && <>
+        <button type="button" className={CH(mode === 'weeks')} onClick={() => setMode('weeks')}>Necha haftadan keyin</button>
+        <button type="button" className={CH(mode === 'date')} onClick={() => setMode('date')}>Aniq sana</button>
+        {mode === 'weeks'
+          ? <span className="inline-flex items-center gap-1.5"><Input type="number" min={1} max={200} value={weeks} onChange={(e) => setWeeks(e.target.value)} aria-label="Haftalar soni" className="!h-9 !w-20" autoFocus /> hafta
+              {target && <span className="text-sm text-sub">→ {dmy(target)}</span>}</span>
+          : <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="Chaqirish sanasi" className="!h-9 !w-44" />}
+        <span className="flex-1" />
+        <Button size="sm" variant="primary" disabled={!target} loading={save.isPending} onClick={() => save.mutate(target)}>Saqlash</Button>
+        <Button size="sm" variant="ghost" onClick={() => setEdit(false)}>Bekor</Button>
+      </>}
+    </div>
+  );
+}
+
 function VisitsTab({ p, openNew }: { p: Patient; openNew?: boolean }) {
   const { branch, members, memberName, can, me } = useOrg();
   const visits = useList<Visit>('visits', { patient_id: p.id }, { order: 'starts_at' });
@@ -169,6 +207,7 @@ function VisitsTab({ p, openNew }: { p: Patient; openNew?: boolean }) {
 
   return (
     <div className="grid grid-cols-1 gap-x-2 gap-y-2 lg:grid-cols-[minmax(0,820px)_40px]">
+      <RecallBar p={p} canEdit={editP} />
       {visits.isLoading ? <PageLoader /> : items.length === 0 && <div className="py-6 text-center text-sm text-sub lg:col-span-2">Hali vizit yo‘q</div>}
       {groups.map(([label, list]) => (
         <div key={label} className="contents">

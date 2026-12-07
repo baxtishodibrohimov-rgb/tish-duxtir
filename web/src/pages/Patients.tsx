@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Search, Plus, Phone } from 'lucide-react';
+import { Search, Plus, Phone, FileSpreadsheet } from 'lucide-react';
+import { PatientImport } from '@/components/PatientImport';
 import { useOrg } from '@/lib/auth';
 import { useList, byId } from '@/lib/hooks';
 import { phoneFmt } from '@/lib/format';
@@ -15,6 +16,7 @@ export function Patients() {
   useTitle('Bemorlar');
   const { can } = useOrg();
   const [q, setQ] = useState('');
+  const [imp, setImp] = useState(false);
   const [dq, setDq] = useState('');
   const [status, setStatus] = useState('');
   const [limit, setLimit] = useState(PAGE);
@@ -44,7 +46,10 @@ export function Patients() {
           <ChevronDown size={16} className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-sub" />
         </div>
         {can('patients.edit') && (
-          <Link to="/patients/new" className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 md:h-7 text-sm font-medium !text-white no-underline hover:bg-primary-hover"><Plus size={16} /> Yangi bemor</Link>
+          <button type="button" onClick={() => setImp(true)} className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 md:h-7 text-sm font-medium hover:bg-muted"><FileSpreadsheet size={16} className="text-[#15803d]" /> Ro‘yxatdan qo‘shish</button>
+        )}
+        {can('patients.edit') && (
+          <Link to="/patients/new" className="ml-2 inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 md:h-7 text-sm font-medium !text-white no-underline hover:bg-primary-hover"><Plus size={16} /> Yangi bemor</Link>
         )}
       </div>
 
@@ -112,6 +117,7 @@ export function Patients() {
       {(list.data?.length ?? 0) > limit && (
         <div className="flex justify-center"><Button onClick={() => setLimit(limit + PAGE)}>Yana ko‘rsatish</Button></div>
       )}
+      <PatientImport open={imp} onClose={() => setImp(false)} />
     </div>
   );
 }

@@ -38,6 +38,7 @@ export interface Patient {
   address: string | null; source: string | null; referrer: string | null; important_info: string | null; notes: string | null;
   status_ids: string[]; created_at: string; email: string | null; discount_percent: number; curator_id: string | null;
   contact_channel: 'call' | 'tg' | 'sms' | 'wa' | null; payer: string | null; registered_on: string; photo_file_id: string | null;
+  recall_on?: string | null;
 }
 
 export type VisitStatus = 'planned' | 'confirmed' | 'arrived' | 'completed' | 'no_show' | 'moved' | 'cancelled' | 'booked';
