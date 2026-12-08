@@ -7,7 +7,7 @@ import { dmyhm, fold } from '@/lib/format';
 import { Card, PageLoader, cx } from '@/components/ui';
 
 type Scan = {
-  id: string; label: string | null; name: string; size_bytes: number; created_at: string; taken_at: string | null;
+  id: string; label: string | null; card_number: string | null; name: string; size_bytes: number; created_at: string; taken_at: string | null;
   old: boolean; status: 'sent' | 'queued' | 'failed'; link: string | null;
 };
 
@@ -48,7 +48,8 @@ export function LabScans() {
               {rows.map((s) => (
                 <tr key={s.id} className="hover:bg-surface">
                   <td className={C}>
-                    <span className="font-medium">{s.label?.replace(/^eski skan\s*[·:—-]?\s*/i, '') || <span className="text-faint">ismsiz</span>}</span>
+                    <span className="font-medium">{s.label?.replace(/^eski skan\s*[·:—-]?\s*/i, '').replace(/\s*[·—-]\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '') || <span className="text-faint">ismsiz</span>}</span>
+                    {s.card_number && <span className="ml-1.5 text-xs text-sub">karta {s.card_number}</span>}
                     {s.old && <span className="ml-2 rounded bg-muted px-1.5 py-0.5 text-xs text-sub">eski</span>}
                   </td>
                   <td className={cx(C, 'whitespace-nowrap')}>

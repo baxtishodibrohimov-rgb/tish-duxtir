@@ -75,6 +75,44 @@ const newCode = async () => {
   throw new Error('Kod yaratib bo‘lmadi');
 };
 
+/** Agent yuborgan ismdan («Eski skan · Ism Familiya · 19.11.2026», «Handy: ...») faqat bemor ismini ajratish. */
+export function scanName(label: string | null | undefined) {
+  return (label ?? '').replace(/^\s*eski skan\s*[·:—-]?\s*/i, '').replace(/^\s*handy:\s*/i, '')
+    .replace(/\s*[·—-]\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '').trim();
+}
+
+/** Ism bo'yicha dasturdagi bemor: ismning hamma so'zlari F.I.O.da bo'lsa (tartibi muhim emas) va FAQAT BITTA bemor mos kelsa. */
+export async function findPatientByName(orgId: string, name: string) {
+  // Tutuq belgisi e'tiborsiz: «Qochqorova» = «Qo‘chqorova».
+  const norm = (x: string) => x.toLowerCase().replace(/[ʻʼ‘’`'%_\\]/g, '');
+  const words = norm(name).split(/\s+/).filter((w) => w.length >= 2).slice(0, 4);
+  if (words.length < 2) return null;   // bitta so'z (faqat ism) — adashish xavfi katta
+  const rows = await many<any>(pool, `
+    select p.id, p.full_name, p.card_number, p.phone from patients p
+     where p.org_id = $1 and p.deleted_at is null
+       and translate(lower(p.full_name), 'ʻʼ‘’\`''', '') like all ($2::text[])
+     limit 2`, [orgId, words.map((w) => `%${w}%`)]);
+  return rows.length === 1 ? rows[0] as { id: string; full_name: string; card_number: string | null; phone: string | null } : null;
+}
+
+/** Telegram heshtegi: #Axmedova_Gulsora (harf, raqam va _ dan boshqasi olib tashlanadi). */
+export function hashtag(name: string) {
+  const t = name.replace(/[ʻʼ‘’`']/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join('_');
+  return t && !/^\d+$/.test(t) ? `#${t}` : '';
+}
+
+/** Izohdagi bemor qatori: «👤 Ism · karta 123 · +998...» va keyingi qatorda heshteg. */
+export async function patientLines(orgId: string, label: string | null | undefined) {
+  const name = scanName(label);
+  if (!name) return { text: '', patientId: null as string | null };
+  const p = await findPatientByName(orgId, name).catch(() => null);
+  const d = (p?.phone ?? '').replace(/\D/g, '').replace(/^998/, '');
+  const phone = d.length === 9 ? `+998 ${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 7)} ${d.slice(7)}` : p?.phone ?? '';
+  const who = p ? [p.full_name, p.card_number ? `karta ${p.card_number}` : '', phone].filter(Boolean).join(' · ') : name;
+  const tag = hashtag(p?.full_name ?? name);
+  return { text: `👤 ${who}${tag ? `\n${tag}` : ''}`, patientId: p?.id ?? null };
+}
+
 export async function captureRoutes(app: FastifyInstance) {
   // ======================= Agent =======================
   app.post('/api/agent/pair', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
@@ -227,12 +265,13 @@ export async function captureRoutes(app: FastifyInstance) {
       const tz = { timeZone: 'Asia/Tashkent' } as const;
       const taken = f('taken_at') ? new Date(f('taken_at')!) : null;
       const when = taken && !Number.isNaN(+taken) ? `Skanerlangan: ${taken.toLocaleString('ru-RU', tz)}` : new Date().toLocaleString('ru-RU', tz);
-      const caption = `🗂 Skaner fayli: ${name}${label ? `\n👤 ${label}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
+      const who = await patientLines(a.org_id, label);
+      const caption = `🗂 Skaner fayli: ${name}${who.text ? `\n${who.text}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
       // Eski skan (agent kuzatuvidan oldingi): faqat kanalga boradi. Belgisi: old=1 yoki label «Eski skan» bilan boshlanadi.
       const old = /^(1|true)$/i.test(f('old') ?? '') || /^eski skan/i.test(label ?? '');
-      const r = await one<any>(pool, `insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old, label, taken_at)
-                                      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
-        [a.org_id, a.id, name, size, rel, caption, hash, old, label ?? null, taken && !Number.isNaN(+taken) ? taken : null]);
+      const r = await one<any>(pool, `insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old, label, taken_at, patient_id)
+                                      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
+        [a.org_id, a.id, name, size, rel, caption, hash, old, label ?? null, taken && !Number.isNaN(+taken) ? taken : null, who.patientId]);
       void processScans(req.log);
       return { ok: true, queued: true, id: r.id };
     } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
@@ -261,7 +300,8 @@ export async function captureRoutes(app: FastifyInstance) {
     const id = row?.id ?? (await one<any>(pool, 'select id from capture_scan_notes where org_id = $1 and order_no = $2', [a.org_id, b.order])).id;
     const br = await one<any>(pool, 'select name from branches where id = $1', [a.branch_id]);
     const tz = { timeZone: 'Asia/Tashkent' } as const;
-    const text = `⚠️ ${b.text || 'Skan tayyor, eksport qilinmagan'}\n👤 ${b.label || 'ismsiz'}\n🗂 ${b.order}${at && !Number.isNaN(+at) ? `\n🕒 ${at.toLocaleString('ru-RU', tz)}` : ''}\n${br?.name ?? ''} · ${a.name}`;
+    const who = await patientLines(a.org_id, b.label);
+    const text = `⚠️ ${b.text || 'Skan tayyor, eksport qilinmagan'}\n${who.text || '👤 ismsiz'}\n🗂 ${b.order}${at && !Number.isNaN(+at) ? `\n🕒 ${at.toLocaleString('ru-RU', tz)}` : ''}\n${br?.name ?? ''} · ${a.name}`;
     try {
       const sent = await broadcastText(a.org_id, text);
       await pool.query('update capture_scan_notes set sent_to = $2 where id = $1', [id, sent]);
@@ -434,9 +474,10 @@ export async function captureRoutes(app: FastifyInstance) {
     const m = requireMember(req);
     const q = z.object({ branch_id: z.string().uuid() }).parse(req.query);
     if (!m.branch_ids.includes(q.branch_id) || !can(m, 'patients.view')) throw forbidden();
-    const rows = await many<any>(pool, `select s.id, s.label, s.name, s.size_bytes, s.created_at, s.taken_at, s.old, s.msg_chat, s.msg_id,
+    const rows = await many<any>(pool, `select s.id, coalesce(p.full_name, s.label) label, p.card_number, s.name, s.size_bytes, s.created_at, s.taken_at, s.old, s.msg_chat, s.msg_id,
                                                case when s.sent_at is not null then 'sent' when s.storage_path is not null then 'queued' else 'failed' end status
                                           from capture_scans s join capture_agents a on a.id = s.agent_id
+                                          left join patients p on p.id = s.patient_id and p.deleted_at is null
                                          where s.org_id = $1 and a.branch_id = $2
                                          order by coalesce(s.taken_at, s.created_at) desc limit 500`, [m.org_id, q.branch_id]);
     return rows.map(({ msg_chat, msg_id, ...r }) => {
