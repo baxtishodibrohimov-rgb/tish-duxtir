@@ -200,10 +200,14 @@ function cbctCaption(r: { name: string; hint: string | null; sender: string | nu
 const recent = new Map<string, { text: string; at: number }>();
 const tz = { timeZone: 'Asia/Tashkent' } as const;
 
+const isArchive = (d: any) => !!d && (/\.(rar|zip|7z)$/i.test(String(d.file_name ?? '')) || /(zip|rar|7z)/i.test(String(d.mime_type ?? '')));
+
 /** Guruh/forward xabari: fayl bo'lsa — ro'yxatga va kanal navbatiga; matn bo'lsa — keyingi (yoki hozirgina kelgan) faylga izoh. */
 export async function cbctMessage(orgId: string, m: any, log: { error: (o: any, m?: string) => void }) {
   const key = `${m.chat?.id}:${m.from?.id ?? 0}`;
-  const f = m.document ?? m.video;
+  // Faqat arxiv (RAR/ZIP/7z) — 3D rentgen shunday keladi. Rasm, ekran rasmi (fayl qilib yuborilgan bo'lsa ham), PDF, video olinmaydi;
+  // ularning izohi (ism/telefon) esa oddiy matn sifatida keyingi faylga yoziladi.
+  const f = isArchive(m.document) ? m.document : null;
   const text = String(m.caption ?? m.text ?? '').trim();
   if (!f) {
     if (!text || text.startsWith('/')) return false;

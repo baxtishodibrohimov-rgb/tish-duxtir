@@ -113,7 +113,7 @@ function ScanSettings() {
 
       <div className="flex flex-col gap-1.5">
         <b>3D rentgen guruhi</b>
-        <span className="text-sub">Rentgenchilar 3D rentgen (RAR) tashlaydigan Telegram guruh. Har bir fayl kanalga ko‘chiriladi va bulutchada «3D rentgen» bo‘limiga tushadi — u yerda bemorga biriktirasiz.
+        <span className="text-sub">Rentgenchilar 3D rentgen tashlaydigan Telegram guruh. Faqat RAR, ZIP va 7z fayllar olinadi (rasm va ekran rasmlari o‘tkazib yuboriladi). Har bir fayl kanalga ko‘chiriladi va bulutchada «3D rentgen» bo‘limiga tushadi — u yerda bemorga biriktirasiz.
           Guruhdagi eski fayllarni botga <b>forward</b> qiling (guruh a’zosi bo‘lsangiz qabul qilinadi).</span>
         {s.cbct_linked ? (
           <span className="flex flex-wrap items-center gap-2"><span className="text-ok">✓ Guruh ulangan</span>
