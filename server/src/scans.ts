@@ -127,7 +127,7 @@ const STOP = new Set(['rentgen', 'rar', 'zip', 'skan', 'skaner', 'tayyor', 'fayl
 /** 3D rentgen izohi/fayl nomidan bemor takliflari: telefon (kuchli), familiya, ism va bosh harf (masalan «Axmedova G»). */
 export async function suggestPatients(orgId: string, text: string) {
   const t = text.toLowerCase().replace(/[ʻʼ‘’`']/g, '');
-  const phones = [...t.matchAll(/\+?\d[\d\s()-]{7,}\d/g)].map((m) => m[0].replace(/\D/g, '')).filter((d) => d.length >= 9).map((d) => d.slice(-9));
+  const phones = [...t.matchAll(/\+?\d[\d\s().-]{7,}\d/g)].map((m) => m[0].replace(/\D/g, '')).filter((d) => d.length >= 9).map((d) => d.slice(-9));
   const toks = t.split(/[^\p{L}]+/u).filter(Boolean);
   const words = [...new Set(toks.filter((w) => w.length >= 3 && !STOP.has(w)))].slice(0, 6);
   const inits = [...new Set(toks.filter((w) => w.length === 1))];
