@@ -59,7 +59,7 @@ export async function buildApp() {
   });
 
   app.setErrorHandler((err, req, reply) => {
-    if (err instanceof HttpError) return reply.status(err.status).send({ error: err.message });
+    if (err instanceof HttpError) return reply.status(err.status).send(err.code ? { error: err.message, code: err.code } : { error: err.message });
     if (err instanceof ZodError) return reply.status(400).send({ error: err.issues[0]?.message ?? 'Noto‘g‘ri ma’lumot' });
     const pgm = pgMessage(err);
     if (pgm) return reply.status(pgm.status).send({ error: pgm.message });

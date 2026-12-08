@@ -1,9 +1,10 @@
 export class HttpError extends Error {
-  constructor(public status: number, message: string) { super(message); }
+  /** code — dastur (masalan agent) o'qiydigan barqaror belgi; matn o'zgarsa ham o'zgarmaydi. */
+  constructor(public status: number, message: string, public code?: string) { super(message); }
 }
 export const forbidden = (m = 'Bu amal uchun ruxsatingiz yo‘q') => new HttpError(403, m);
 export const notFound = (m = 'Topilmadi') => new HttpError(404, m);
-export const bad = (m: string) => new HttpError(400, m);
+export const bad = (m: string, code?: string) => new HttpError(400, m, code);
 
 /** Postgres xatolarini foydalanuvchiga tushunarli xabarga aylantiradi. */
 export function pgMessage(e: any): { status: number; message: string } | null {

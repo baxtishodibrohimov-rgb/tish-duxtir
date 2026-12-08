@@ -194,30 +194,41 @@ export async function captureRoutes(app: FastifyInstance) {
 
   // Skaner fayli (ZIP): serverga saqlanadi va navbatga qo'yiladi; bot fonda kanalga va tanlangan xodimlarga yuboradi.
   // Chegara: Telegram'ning umumiy serverida 50 MB, o'zimizning Bot API serverda 2 GB.
+  // Maydonlar (fayldan OLDIN): name, label?, taken_at? (ISO 8601 — fayl vaqti); keyin file.
+  // Xatolarda `code`: no_file | not_zip | too_large | not_configured — agent shunga qarab qaror qiladi.
+  // Bir xil fayl (sha256) qayta kelsa: 200 {ok:true, duplicate:true} — qayta yuborilmaydi.
   app.post('/api/agent/scan', async (req) => {
     const a = await requireAgent(req);
     const max = TG_UPLOAD_MAX;
-    if (!tgEnabled()) { await req.file().then((p) => p?.file.resume()).catch(() => {}); throw bad('Telegram bot sozlanmagan'); }
+    if (!tgEnabled()) { await req.file().then((p) => p?.file.resume()).catch(() => {}); throw bad('Telegram bot sozlanmagan', 'not_configured'); }
     const part = await req.file({ limits: { fileSize: max } });
-    if (!part) throw bad('Fayl yo‘q');
+    if (!part) throw bad('Fayl yo‘q', 'no_file');
     const f = (k: string) => { const v = (part.fields[k] as any)?.value; return typeof v === 'string' && v ? v : null; };
     const name = path.basename(f('name') ?? part.filename ?? 'skaner.zip').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150) || 'skaner.zip';
-    if (!/\.zip$/i.test(name)) { part.file.resume(); throw bad('Faqat ZIP fayl'); }
+    if (!/\.zip$/i.test(name)) { part.file.resume(); throw bad('Faqat ZIP fayl', 'not_zip'); }
     const o = await one<any>(pool, `select scan_chat_id is not null or exists (select 1 from counterparties c where c.id = any(scan_staff) and c.telegram_chat_id is not null) ok
                                       from orgs where id = $1`, [a.org_id]);
-    if (!o?.ok) { part.file.resume(); throw bad('Skaner fayllari kimga borishi sozlanmagan (Sozlamalar → Rasm agenti)'); }
+    if (!o?.ok) { part.file.resume(); throw bad('Skaner fayllari kimga borishi sozlanmagan (Sozlamalar → Rasm agenti)', 'not_configured'); }
 
     const rel = path.join(a.org_id, 'scans', `${crypto.randomUUID()}.zip`);
     const abs = path.join(config.filesDir, rel);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     try {
-      await pipeline(part.file, fs.createWriteStream(abs));
-      if (part.file.truncated) throw bad(`Fayl ${Math.round(max / 1024 / 1024)} MB dan katta`);
+      const h = crypto.createHash('sha256');
+      const tap = new Transform({ transform(chunk, _e, cb) { h.update(chunk); cb(null, chunk); } });
+      await pipeline(part.file, tap, fs.createWriteStream(abs));
+      if (part.file.truncated) throw bad(`Fayl ${Math.round(max / 1024 / 1024)} MB dan katta`, 'too_large');
+      const hash = h.digest('hex');
       const size = fs.statSync(abs).size;
+      const dup = await one<any>(pool, `select id from capture_scans where org_id = $1 and sha256 = $2 and (sent_at is not null or storage_path is not null) limit 1`, [a.org_id, hash]);
+      if (dup) { fs.rmSync(abs, { force: true }); return { ok: true, duplicate: true, id: dup.id }; }
       const br = await one<any>(pool, 'select name from branches where id = $1', [a.branch_id]);
       const label = f('label')?.slice(0, 200);
-      const caption = `🗂 Skaner fayli: ${name}${label ? `\n${label}` : ''}\n${br?.name ?? ''} · ${a.name} · ${new Date().toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' })}`;
-      const r = await one<any>(pool, 'insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption) values ($1, $2, $3, $4, $5, $6) returning id', [a.org_id, a.id, name, size, rel, caption]);
+      const tz = { timeZone: 'Asia/Tashkent' } as const;
+      const taken = f('taken_at') ? new Date(f('taken_at')!) : null;
+      const when = taken && !Number.isNaN(+taken) ? `Skanerlangan: ${taken.toLocaleString('ru-RU', tz)}` : new Date().toLocaleString('ru-RU', tz);
+      const caption = `🗂 Skaner fayli: ${name}${label ? `\n👤 ${label}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
+      const r = await one<any>(pool, 'insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256) values ($1, $2, $3, $4, $5, $6, $7) returning id', [a.org_id, a.id, name, size, rel, caption, hash]);
       void processScans(req.log);
       return { ok: true, queued: true, id: r.id };
     } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
