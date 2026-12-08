@@ -26,7 +26,7 @@ async function withFlood<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-async function upload(chat: string, abs: string, name: string, caption: string): Promise<string | null> {
+async function upload(chat: string, abs: string, name: string, caption: string): Promise<{ fileId: string | null; msgId: number | null }> {
   const fd = new FormData();
   fd.set('chat_id', chat);
   fd.set('caption', caption.slice(0, 1000));
@@ -34,7 +34,7 @@ async function upload(chat: string, abs: string, name: string, caption: string):
   const r = await fetch(`${API()}/sendDocument`, { method: 'POST', body: fd, dispatcher: slow });
   const j: any = await r.json().catch(() => ({}));
   if (!j.ok) throw Object.assign(new Error(`Telegram sendDocument: ${j.description ?? r.status}`), { retryAfter: j.parameters?.retry_after });
-  return j.result?.document?.file_id ?? null;
+  return { fileId: j.result?.document?.file_id ?? null, msgId: j.result?.message_id ?? null };
 }
 
 /** Bot orqali matn (fayl o'rniga) — skaner eslatmasi uchun. */
@@ -72,6 +72,7 @@ async function sendOne(s: any, log: { error: (o: any, m?: string) => void }) {
   const targets: string[] = s.old ? (t.channel ? [t.channel] : []) : [...(t.channel ? [t.channel] : []), ...t.staff];
   const o = { chat: t.channel };
   let fileId: string | null = null;
+  let msgId: number | null = null;
   let sent = 0;
   let err: string | null = targets.length ? null : s.old ? 'Eski skan — faqat kanalga boradi, kanal ulanmagan' : 'Kimga yuborish sozlanmagan';
   for (const [i, chat] of targets.entries()) {
@@ -79,7 +80,11 @@ async function sendOne(s: any, log: { error: (o: any, m?: string) => void }) {
       if (fileId) await withFlood(() => tg('sendDocument', { chat_id: chat, document: fileId, caption: s.caption }).catch((e: any) => {
         const m = /retry after (\d+)/i.exec(String(e?.message)); throw Object.assign(e, { retryAfter: m ? Number(m[1]) : undefined });
       }));
-      else fileId = await withFlood(() => upload(chat, abs, s.name, s.caption));
+      else {
+        const u = await withFlood(() => upload(chat, abs, s.name, s.caption));
+        fileId = u.fileId;
+        if (chat === t.channel) msgId = u.msgId;   // birinchi manzil — kanal: ro'yxatdagi «Telegramdan topish» havolasi uchun
+      }
       sent++;
     } catch (e: any) {
       err = String(e?.message ?? e).slice(0, 300);
@@ -90,8 +95,9 @@ async function sendOne(s: any, log: { error: (o: any, m?: string) => void }) {
   const attempts = s.attempts + 1;
   if (sent > 0 || attempts >= MAX_ATTEMPTS) {
     drop();
-    await pool.query('update capture_scans set sent_to = $2, error = $3, attempts = $4, sent_at = case when $2 > 0 then now() end, storage_path = null where id = $1',
-      [s.id, sent, sent ? null : err, attempts]);
+    await pool.query(`update capture_scans set sent_to = $2, error = $3, attempts = $4, sent_at = case when $2 > 0 then now() end, storage_path = null,
+                             msg_chat = $5, msg_id = $6 where id = $1`,
+      [s.id, sent, sent ? null : err, attempts, msgId ? t.channel : null, msgId]);
   } else {
     await pool.query('update capture_scans set attempts = $2, error = $3 where id = $1', [s.id, attempts, err]);
   }

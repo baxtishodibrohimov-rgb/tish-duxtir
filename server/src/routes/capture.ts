@@ -230,7 +230,9 @@ export async function captureRoutes(app: FastifyInstance) {
       const caption = `🗂 Skaner fayli: ${name}${label ? `\n👤 ${label}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
       // Eski skan (agent kuzatuvidan oldingi): faqat kanalga boradi. Belgisi: old=1 yoki label «Eski skan» bilan boshlanadi.
       const old = /^(1|true)$/i.test(f('old') ?? '') || /^eski skan/i.test(label ?? '');
-      const r = await one<any>(pool, 'insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id', [a.org_id, a.id, name, size, rel, caption, hash, old]);
+      const r = await one<any>(pool, `insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old, label, taken_at)
+                                      values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id`,
+        [a.org_id, a.id, name, size, rel, caption, hash, old, label ?? null, taken && !Number.isNaN(+taken) ? taken : null]);
       void processScans(req.log);
       return { ok: true, queued: true, id: r.id };
     } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
@@ -426,6 +428,23 @@ export async function captureRoutes(app: FastifyInstance) {
   });
 
   // Skaner fayllari kimga boradi: Telegram kanal (/skaner <kod>) va tanlangan xodimlar.
+  // Laboratoriya → «Skanerlar»: filialga kelgan skaner fayllari ro'yxati. Fayl serverda saqlanmaydi —
+  // «Telegramdan topish» kanaldagi xabarni ochadi (t.me/c/<kanal>/<xabar>, kanal a'zolari uchun ishlaydi).
+  app.get<{ Querystring: Record<string, string> }>('/api/lab/scans', async (req) => {
+    const m = requireMember(req);
+    const q = z.object({ branch_id: z.string().uuid() }).parse(req.query);
+    if (!m.branch_ids.includes(q.branch_id) || !can(m, 'patients.view')) throw forbidden();
+    const rows = await many<any>(pool, `select s.id, s.label, s.name, s.size_bytes, s.created_at, s.taken_at, s.old, s.msg_chat, s.msg_id,
+                                               case when s.sent_at is not null then 'sent' when s.storage_path is not null then 'queued' else 'failed' end status
+                                          from capture_scans s join capture_agents a on a.id = s.agent_id
+                                         where s.org_id = $1 and a.branch_id = $2
+                                         order by coalesce(s.taken_at, s.created_at) desc limit 500`, [m.org_id, q.branch_id]);
+    return rows.map(({ msg_chat, msg_id, ...r }) => {
+      const c = /^-100(\d+)$/.exec(String(msg_chat ?? ''));
+      return { ...r, link: c && msg_id ? `https://t.me/c/${c[1]}/${msg_id}` : null };
+    });
+  });
+
   app.get('/api/capture/scan-settings', async (req) => {
     const m = admin(req);
     const o = await one<any>(pool, 'select scan_chat_id chat, scan_link_code code, scan_staff staff from orgs where id = $1', [m.org_id]);

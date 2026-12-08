@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, ClipboardList, Columns3, FlaskConical, Hourglass, List, Search, Send, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, Columns3, FlaskConical, Hourglass, List, ScanLine, Search, Send, X } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -10,8 +10,9 @@ import { Link, useQueryParam, useTitle } from '@/lib/router';
 import { IMPRESSION, LAB_ACTIVE, LAB_FLOW, LAB_STATUS, SHADES, daysLeftText, type LabEvent, type LabOrder, type LabStatus } from '@/lib/lab';
 import { Button, Card, Drawer, PageLoader, cx } from '@/components/ui';
 import { LabPrices } from './LabPrices';
+import { LabScans } from './LabScans';
 
-type Tab = 'orders' | 'prices';
+type Tab = 'orders' | 'scans' | 'prices';
 type View = 'kanban' | 'table';
 type Card4 = 'all' | 'active' | 'done' | 'problem';
 
@@ -24,14 +25,14 @@ export function Lab() {
     <div className="flex flex-col gap-3 px-3 pt-2 pb-6 md:px-6">
       <div className="flex flex-wrap items-center gap-2 border-b border-line pb-2">
         <h1 className="m-0 mr-3 flex items-center gap-2 text-lg font-semibold"><FlaskConical size={20} className="text-[#7c3aed]" /><span className="hidden sm:inline">Laboratoriya</span></h1>
-        {([['orders', 'Buyurtmalar', ClipboardList], ['prices', 'Narxlar', List]] as const).map(([k, l, Ic]) => (
+        {([['orders', 'Buyurtmalar', ClipboardList], ['scans', 'Skanerlar', ScanLine], ['prices', 'Narxlar', List]] as const).map(([k, l, Ic]) => (
           <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
             className={cx('inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-[15px]', tab === k ? 'bg-primary font-medium text-white' : 'text-[#3d4858] hover:bg-muted')}>
             <Ic size={15} />{l}
           </button>
         ))}
       </div>
-      {tab === 'orders' ? <Orders /> : <LabPrices />}
+      {tab === 'orders' ? <Orders /> : tab === 'scans' ? <LabScans /> : <LabPrices />}
     </div>
   );
 }
