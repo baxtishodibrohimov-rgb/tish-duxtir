@@ -16,7 +16,7 @@ import { config } from '../config.js';
 import { HttpError, bad, forbidden, notFound } from '../errors.js';
 import { enabled as tgEnabled } from './telegram.js';
 import { TG_UPLOAD_MAX } from '../archive.js';
-import { processScans } from '../scans.js';
+import { broadcastText, processScans, scanTargets } from '../scans.js';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.dcm': 'application/dicom' };
@@ -228,10 +228,46 @@ export async function captureRoutes(app: FastifyInstance) {
       const taken = f('taken_at') ? new Date(f('taken_at')!) : null;
       const when = taken && !Number.isNaN(+taken) ? `Skanerlangan: ${taken.toLocaleString('ru-RU', tz)}` : new Date().toLocaleString('ru-RU', tz);
       const caption = `🗂 Skaner fayli: ${name}${label ? `\n👤 ${label}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
-      const r = await one<any>(pool, 'insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256) values ($1, $2, $3, $4, $5, $6, $7) returning id', [a.org_id, a.id, name, size, rel, caption, hash]);
+      // Eski skan (agent kuzatuvidan oldingi): faqat kanalga boradi. Belgisi: old=1 yoki label «Eski skan» bilan boshlanadi.
+      const old = /^(1|true)$/i.test(f('old') ?? '') || /^eski skan/i.test(label ?? '');
+      const r = await one<any>(pool, 'insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old) values ($1, $2, $3, $4, $5, $6, $7, $8) returning id', [a.org_id, a.id, name, size, rel, caption, hash, old]);
       void processScans(req.log);
       return { ok: true, queued: true, id: r.id };
     } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
+  });
+
+  // Eksport qilinmagan skan haqida eslatma (fayl yo'q, faqat matn): kanal va tanlangan xodimlarga.
+  // Bir ish (order) uchun bir marta; qayta kelsa — {ok:true, duplicate:true}.
+  app.post('/api/agent/scan-note', async (req, reply) => {
+    const a = await requireAgent(req);
+    const b = z.object({
+      label: z.string().trim().max(200).optional().nullable(),
+      order: z.string().trim().min(1).max(100),
+      scanned_at: z.string().max(40).optional().nullable(),
+      text: z.string().trim().max(500).optional().nullable(),
+    }).parse(req.body);
+    if (!tgEnabled()) throw bad('Telegram bot sozlanmagan', 'not_configured');
+    const t = await scanTargets(a.org_id);
+    if (!t.channel && !t.staff.length) throw bad('Skaner fayllari kimga borishi sozlanmagan (Sozlamalar → Rasm agenti)', 'not_configured');
+    const at = b.scanned_at ? new Date(b.scanned_at) : null;
+    const row = await one<any>(pool, `insert into capture_scan_notes (org_id, agent_id, order_no, label, scanned_at) values ($1, $2, $3, $4, $5)
+                                      on conflict (org_id, order_no) do nothing returning id`, [a.org_id, a.id, b.order, b.label ?? null, at && !Number.isNaN(+at) ? at : null]);
+    if (!row) {
+      const prev = await one<any>(pool, 'select id, sent_to from capture_scan_notes where org_id = $1 and order_no = $2', [a.org_id, b.order]);
+      if (prev?.sent_to > 0) return { ok: true, duplicate: true };
+    }
+    const id = row?.id ?? (await one<any>(pool, 'select id from capture_scan_notes where org_id = $1 and order_no = $2', [a.org_id, b.order])).id;
+    const br = await one<any>(pool, 'select name from branches where id = $1', [a.branch_id]);
+    const tz = { timeZone: 'Asia/Tashkent' } as const;
+    const text = `⚠️ ${b.text || 'Skan tayyor, eksport qilinmagan'}\n👤 ${b.label || 'ismsiz'}\n🗂 ${b.order}${at && !Number.isNaN(+at) ? `\n🕒 ${at.toLocaleString('ru-RU', tz)}` : ''}\n${br?.name ?? ''} · ${a.name}`;
+    try {
+      const sent = await broadcastText(a.org_id, text);
+      await pool.query('update capture_scan_notes set sent_to = $2 where id = $1', [id, sent]);
+      return { ok: true, sent_to: sent };
+    } catch (e: any) {
+      req.log.error(e, 'skaner eslatmasi');
+      return reply.code(502).send({ error: 'Telegramga yuborib bo‘lmadi, keyinroq qayta urinadi' });
+    }
   });
 
   // ======================= Dastur: sessiya =======================
@@ -395,7 +431,7 @@ export async function captureRoutes(app: FastifyInstance) {
     const o = await one<any>(pool, 'select scan_chat_id chat, scan_link_code code, scan_staff staff from orgs where id = $1', [m.org_id]);
     const people = await many(pool, `select id, name, type, telegram_name from counterparties
                                       where org_id = $1 and telegram_chat_id is not null and not coalesce(archived, false) order by name`, [m.org_id]);
-    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, s.sent_at is null and s.storage_path is not null pending, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
+    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, s.old, s.sent_at is null and s.storage_path is not null pending, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
                                       where s.org_id = $1 order by s.created_at desc limit 5`, [m.org_id]);
     return { bot: tgEnabled(), max_mb: Math.round(TG_UPLOAD_MAX / 1024 / 1024), linked: !!o?.chat, code: o?.code ?? null, staff: o?.staff ?? [], people, recent };
   });

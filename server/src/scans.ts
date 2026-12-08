@@ -13,6 +13,19 @@ const MAX_ATTEMPTS = 6;
 const slow = new Agent({ headersTimeout: 0, bodyTimeout: 0, connectTimeout: 30_000 });
 let running = false;
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Telegram «juda ko'p so'rov» (429) desa — aytgan vaqtcha kutib, qayta urinadi (urinish hisoblanmaydi). */
+async function withFlood<T>(fn: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try { return await fn(); } catch (e: any) {
+      const wait = Number(e?.retryAfter);
+      if (!wait || i >= 5) throw e;
+      await sleep((wait + 1) * 1000);
+    }
+  }
+}
+
 async function upload(chat: string, abs: string, name: string, caption: string): Promise<string | null> {
   const fd = new FormData();
   fd.set('chat_id', chat);
@@ -20,25 +33,53 @@ async function upload(chat: string, abs: string, name: string, caption: string):
   fd.set('document', await fs.openAsBlob(abs, { type: 'application/zip' }), name);
   const r = await fetch(`${API()}/sendDocument`, { method: 'POST', body: fd, dispatcher: slow });
   const j: any = await r.json().catch(() => ({}));
-  if (!j.ok) throw new Error(`Telegram sendDocument: ${j.description ?? r.status}`);
+  if (!j.ok) throw Object.assign(new Error(`Telegram sendDocument: ${j.description ?? r.status}`), { retryAfter: j.parameters?.retry_after });
   return j.result?.document?.file_id ?? null;
+}
+
+/** Bot orqali matn (fayl o'rniga) — skaner eslatmasi uchun. */
+async function sendText(chat: string, text: string) {
+  const r = await fetch(`${API()}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(0, 4000) }) });
+  const j: any = await r.json().catch(() => ({}));
+  if (!j.ok) throw Object.assign(new Error(`Telegram sendMessage: ${j.description ?? r.status}`), { retryAfter: j.parameters?.retry_after });
+}
+
+/** Skaner fayllari boradigan manzillar: kanal (bo'lsa) va tanlangan xodimlar. */
+export async function scanTargets(orgId: string) {
+  const o = await one<any>(pool, `select o.scan_chat_id chat,
+                                         coalesce((select array_agg(c.telegram_chat_id) from counterparties c where c.id = any(o.scan_staff) and c.org_id = o.id and c.telegram_chat_id is not null), '{}') staff
+                                    from orgs o where o.id = $1`, [orgId]);
+  return { channel: o?.chat ? String(o.chat) : null, staff: (o?.staff ?? []).map(String) as string[] };
+}
+
+/** Matnni kanal va xodimlarga yuborish; nechta manzilga ketganini qaytaradi (kanalga ketmasa — xato). */
+export async function broadcastText(orgId: string, text: string) {
+  const t = await scanTargets(orgId);
+  const targets = [...(t.channel ? [t.channel] : []), ...t.staff];
+  let sent = 0;
+  for (const [i, chat] of targets.entries()) {
+    try { await withFlood(() => sendText(chat, text)); sent++; } catch (e) { if (i === 0 && t.channel) throw e; }
+  }
+  return sent;
 }
 
 async function sendOne(s: any, log: { error: (o: any, m?: string) => void }) {
   const abs = path.join(config.filesDir, s.storage_path);
   const drop = () => fs.rmSync(abs, { force: true });
   if (!fs.existsSync(abs)) { await pool.query(`update capture_scans set storage_path = null, error = 'Fayl serverda topilmadi' where id = $1`, [s.id]); return; }
-  const o = await one<any>(pool, `select o.scan_chat_id chat,
-                                         coalesce((select array_agg(c.telegram_chat_id) from counterparties c where c.id = any(o.scan_staff) and c.org_id = o.id and c.telegram_chat_id is not null), '{}') staff
-                                    from orgs o where o.id = $1`, [s.org_id]);
-  const targets: string[] = [...(o?.chat ? [String(o.chat)] : []), ...(o?.staff ?? []).map(String)];
+  const t = await scanTargets(s.org_id);
+  // Eski skanlar (agent kuzatuvidan oldingilar) — faqat kanalga; xodimlarga yuborilmaydi.
+  const targets: string[] = s.old ? (t.channel ? [t.channel] : []) : [...(t.channel ? [t.channel] : []), ...t.staff];
+  const o = { chat: t.channel };
   let fileId: string | null = null;
   let sent = 0;
-  let err: string | null = targets.length ? null : 'Kimga yuborish sozlanmagan';
+  let err: string | null = targets.length ? null : s.old ? 'Eski skan — faqat kanalga boradi, kanal ulanmagan' : 'Kimga yuborish sozlanmagan';
   for (const [i, chat] of targets.entries()) {
     try {
-      if (fileId) await tg('sendDocument', { chat_id: chat, document: fileId, caption: s.caption });
-      else fileId = await upload(chat, abs, s.name, s.caption);
+      if (fileId) await withFlood(() => tg('sendDocument', { chat_id: chat, document: fileId, caption: s.caption }).catch((e: any) => {
+        const m = /retry after (\d+)/i.exec(String(e?.message)); throw Object.assign(e, { retryAfter: m ? Number(m[1]) : undefined });
+      }));
+      else fileId = await withFlood(() => upload(chat, abs, s.name, s.caption));
       sent++;
     } catch (e: any) {
       err = String(e?.message ?? e).slice(0, 300);
@@ -72,6 +113,7 @@ export async function processScans(log: { error: (o: any, m?: string) => void })
         const before = s.attempts;
         await sendOne(s, log).catch((e) => log.error(e, 'skaner navbati'));
         if (before === 0) progressed = true;
+        await sleep(3000);   // Telegram cheklovi: kanalga daqiqasiga ~20 ta xabar
       }
       if (!progressed) break;   // faqat qayta urinishlar qoldi — keyingi tekshiruvda
     }

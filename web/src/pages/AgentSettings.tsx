@@ -76,7 +76,7 @@ export function AgentSettings() {
 interface ScanCfg {
   bot: boolean; max_mb: number; linked: boolean; code: string | null; staff: string[];
   people: { id: string; name: string; type: string; telegram_name: string | null }[];
-  recent: { name: string; size_bytes: number; sent_to: number; error: string | null; created_at: string; pending: boolean; agent: string | null }[];
+  recent: { name: string; size_bytes: number; sent_to: number; error: string | null; created_at: string; pending: boolean; old: boolean; agent: string | null }[];
 }
 const TYPE: Record<string, string> = { doctor: 'shifokor', assistant: 'hamshira', technician: 'texnik', lab: 'laboratoriya', supplier: 'yetkazuvchi', other: '' };
 
@@ -130,7 +130,7 @@ function ScanSettings() {
         <div className="flex flex-col gap-1">
           <b>Oxirgi skaner fayllari</b>
           {s.recent.map((r, i) => (
-            <span key={i} className="text-xs text-sub">{dmyhm(r.created_at)} · {r.name} · {(r.size_bytes / 1048576).toFixed(1)} MB · {r.agent ?? '—'} ·{' '}
+            <span key={i} className="text-xs text-sub">{dmyhm(r.created_at)} · {r.name}{r.old ? ' (eski, faqat kanalga)' : ''} · {(r.size_bytes / 1048576).toFixed(1)} MB · {r.agent ?? '—'} ·{' '}
               {r.sent_to > 0 ? <span className="text-ok">{r.sent_to} ta manzilga ketdi</span>
                 : r.pending ? <span className="text-warn">navbatda{r.error ? ` (qayta urinadi: ${r.error})` : '…'}</span>
                 : <span className="text-bad">ketmadi{r.error ? `: ${r.error}` : ''}</span>}</span>
