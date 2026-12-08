@@ -137,8 +137,8 @@ function Clinic() {
   );
 }
 
-// Rasmlar arxivi: har kecha fayllar yopiq Telegram kanalga; serverda hech narsa qolmaydi.
-interface ArchStatus { bot: boolean; linked: boolean; code: string | null; keep_days: number; last_run: string | null; pending: number; pending_bytes: number; archived: number; deleted: number; freed_bytes: number; local_bytes: number; errors: number }
+// Rasmlar arxivi: biriktirilgan fayllar ~15 daqiqada yopiq Telegram kanalga; serverda faqat kichik nusxa qoladi.
+interface ArchStatus { bot: boolean; linked: boolean; via_scan?: boolean; code: string | null; keep_days: number; last_run: string | null; pending: number; pending_bytes: number; archived: number; deleted: number; freed_bytes: number; local_bytes: number; errors: number }
 const mb = (b: number) => `${(Number(b) / 1024 / 1024).toLocaleString('ru-RU', { maximumFractionDigits: 1 })} MB`;
 function PhotoArchive() {
   const q = useQuery({ queryKey: ['archive', 'status'], queryFn: () => http.get<ArchStatus>('/api/archive/status') });
@@ -152,10 +152,11 @@ function PhotoArchive() {
   return (
     <Group title="Rasmlar arxivi (Telegram)">
       {!s.bot ? <div className="py-3 text-sm text-sub">Telegram bot sozlanmagan — serverdagi .env faylga TELEGRAM_BOT_TOKEN qo‘shing.</div> : <>
-        <Item label="Arxiv kanali" hint="Har kecha 00:00 dan keyin oldingi kunlarning rasmlari shu yopiq kanalga yuboriladi">
+        <Item label="Arxiv kanali" hint="Bemorga biriktirilgan rentgen va fotolar 10–25 daqiqada shu yopiq kanalga yuboriladi (#bemor_ismi bilan), serverda faqat kichik nusxasi qoladi">
           {s.linked
             ? <span className="flex items-center gap-2 text-sm"><b className="text-ok">✓ Ulangan</b><Button size="sm" onClick={() => { if (confirm('Kanal uzilsinmi? Arxivdagi rasmlar kanalda qoladi, lekin yangilari yuborilmaydi.')) unlink.mutate(undefined); }}>Uzish</Button></span>
-            : <Button size="sm" variant="primary" loading={link.isPending} onClick={() => link.mutate(undefined)}>Kanalni ulash</Button>}
+            : <span className="flex flex-wrap items-center gap-2 text-sm">{s.via_scan && <b className="text-ok">✓ Skaner kanaliga boradi</b>}
+                <Button size="sm" variant={s.via_scan ? 'outline' : 'primary'} loading={link.isPending} onClick={() => link.mutate(undefined)}>{s.via_scan ? 'Alohida kanal ulash' : 'Kanalni ulash'}</Button></span>}
         </Item>
         {!s.linked && s.code && (
           <div className="flex flex-col gap-1.5 border-t border-line py-3 text-sm">
@@ -178,10 +179,10 @@ function PhotoArchive() {
           <span className="text-sub">Kanalda</span><b>{s.archived} ta</b>
           <span className="text-sub">Serverda band</span><b>{mb(s.local_bytes)}</b>
           <span className="text-sub">Bo‘shatilgan joy</span><b className="text-ok">{mb(s.freed_bytes)}</b>
-          <span className="text-sub">Oxirgi tungi yuborish</span><b>{s.last_run ? dmy(s.last_run) : '—'}</b>
+          <span className="text-sub">Oxirgi yuborish</span><b>{s.last_run ? dmy(s.last_run) : '—'}</b>
           {s.errors > 0 && <><span className="text-sub">Yuborilmagan (xato)</span><b className="text-bad">{s.errors} ta</b></>}
         </div>
-        {s.linked && <div className="border-t border-line py-3"><Button size="sm" loading={run.isPending} onClick={() => run.mutate(undefined)}>Hozir yuborish</Button> <span className="ml-2 text-xs text-sub">bugungi rasmlar ham yuboriladi</span></div>}
+        {(s.linked || s.via_scan) && <div className="border-t border-line py-3"><Button size="sm" loading={run.isPending} onClick={() => run.mutate(undefined)}>Hozir yuborish</Button> <span className="ml-2 text-xs text-sub">kutib turmasdan hozir yuboriladi</span></div>}
       </>}
     </Group>
   );

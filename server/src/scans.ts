@@ -42,6 +42,7 @@ async function sendText(chat: string, text: string) {
   const r = await fetch(`${API()}/sendMessage`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: chat, text: text.slice(0, 4000) }) });
   const j: any = await r.json().catch(() => ({}));
   if (!j.ok) throw Object.assign(new Error(`Telegram sendMessage: ${j.description ?? r.status}`), { retryAfter: j.parameters?.retry_after });
+  return j.result?.message_id as number | undefined;
 }
 
 /** Skaner fayllari boradigan manzillar: kanal (bo'lsa) va tanlangan xodimlar. */
@@ -57,10 +58,14 @@ export async function broadcastText(orgId: string, text: string) {
   const t = await scanTargets(orgId);
   const targets = [...(t.channel ? [t.channel] : []), ...t.staff];
   let sent = 0;
+  let msg: { chat: string; id: number } | null = null;
   for (const [i, chat] of targets.entries()) {
-    try { await withFlood(() => sendText(chat, text)); sent++; } catch (e) { if (i === 0 && t.channel) throw e; }
+    try {
+      const id = await withFlood(() => sendText(chat, text)); sent++;
+      if (chat === t.channel && id) msg = { chat, id };
+    } catch (e) { if (i === 0 && t.channel) throw e; }
   }
-  return sent;
+  return { sent, msg };
 }
 
 /** Agent yuborgan ismdan («Eski skan · Ism Familiya · 19.11.2026», «Handy: ...») faqat bemor ismini ajratish. */
@@ -164,8 +169,8 @@ export async function assignScan(orgId: string, id: string, patientId: string | 
     const p = await one<Pat>(pool, 'select id, full_name, card_number, phone from patients where id = $1 and org_id = $2 and deleted_at is null', [patientId, orgId]);
     if (!p) return null;
     block = patientBlock(p);
-  } else if (s.kind === 'cbct') block = '#biriktirilmagan';
-  const caption = withPatient(s.caption ?? s.name, block);
+  }
+  const caption = !patientId && s.kind === 'cbct' ? cbctCaption(s) : withPatient(s.caption ?? s.name, block);
   await pool.query(`update capture_scans set patient_id = $3, assigned_at = case when $3::uuid is null then null else now() end, assigned_by = $4, caption = $5
                      where id = $1 and org_id = $2`, [id, orgId, patientId, userId, caption]);
   let edited = false;
@@ -173,6 +178,22 @@ export async function assignScan(orgId: string, id: string, patientId: string | 
     try { await withFlood(() => tgf('editMessageCaption', { chat_id: s.msg_chat, message_id: Number(s.msg_id), caption })); edited = true; } catch (e: any) { edited = /not modified/i.test(String(e?.message)); }
   }
   return { ok: true, edited, queued: !s.sent_at };
+}
+
+/** 3D rentgen: rentgenchi yozgan ism (telefon va ortiqcha so'zlarsiz) yoki fayl nomidagi ism — heshteg uchun. */
+export function cbctName(hint: string | null | undefined, file: string) {
+  const pick = (t: string) => t.replace(/[ʻʼ‘’`']/g, '').split(/[^\p{L}]+/u).filter((w) => w && !STOP.has(w.toLowerCase()));
+  const h = pick(hint ?? '');
+  if (h.some((w) => w.length >= 3)) return h.slice(0, 4).join(' ');
+  const f = pick(file.replace(/\.[^.]+$/, ''));
+  return f.some((w) => w.length >= 3) ? f.slice(0, 4).join(' ') : '';
+}
+
+/** 3D rentgen izohi (biriktirilmagan holatda): ism heshtegi rentgenchi yozgan ism bo'yicha. */
+function cbctCaption(r: { name: string; hint: string | null; sender: string | null; taken_at: Date | string | null }) {
+  const tag = hashtag(cbctName(r.hint, r.name)) || '#biriktirilmagan';
+  const when = r.taken_at ? new Date(r.taken_at).toLocaleString('ru-RU', tz) : '';
+  return `🦷 3D rentgen: ${r.name}${r.hint ? `\n✍️ ${r.hint}` : ''}\n${tag}\n📅 ${when}${r.sender ? ` · ${r.sender}` : ''}`.slice(0, 1024);
 }
 
 // ---- 3D rentgen: Telegram guruhidan (yoki guruhdan botga forward qilingan) fayllar ----
@@ -191,6 +212,15 @@ export async function cbctMessage(orgId: string, m: any, log: { error: (o: any, 
                                          select id from capture_scans where org_id = $1 and kind = 'cbct' and src_chat = $2 and created_at > now() - interval '2 minutes'
                                           order by created_at desc, src_msg desc limit 1) and hint is null returning id`, [orgId, String(m.chat.id), text.slice(0, 500)]);
     if (!back) recent.set(key, { text, at: Date.now() });
+    else {
+      // Izoh keyin keldi: ism heshtegini yangilaymiz (kanalga yuborilgan bo'lsa — u yerda ham).
+      const row = await one<any>(pool, 'select * from capture_scans where id = $1', [back.id]);
+      if (row && !row.patient_id) {
+        const caption = cbctCaption(row);
+        await pool.query('update capture_scans set caption = $2 where id = $1', [row.id, caption]);
+        if (row.msg_chat && row.msg_id) await withFlood(() => tgf('editMessageCaption', { chat_id: row.msg_chat, message_id: Number(row.msg_id), caption })).catch(() => {});
+      }
+    }
     return false;
   }
   const r = recent.get(key);
@@ -202,7 +232,7 @@ export async function cbctMessage(orgId: string, m: any, log: { error: (o: any, 
   const sender = (o?.sender_user ? [o.sender_user.first_name, o.sender_user.last_name].filter(Boolean).join(' ') : o?.sender_user_name ?? o?.chat?.title)
     || [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || null;
   const when = new Date(((o?.date ?? m.forward_date ?? m.date) || Date.now() / 1000) * 1000);
-  const caption = `🦷 3D rentgen: ${name}${hint ? `\n✍️ ${hint}` : ''}\n#biriktirilmagan\n📅 ${when.toLocaleString('ru-RU', tz)}${sender ? ` · ${sender}` : ''}`;
+  const caption = cbctCaption({ name, hint, sender, taken_at: when });
   const row = await one<any>(pool, `insert into capture_scans (org_id, kind, name, size_bytes, caption, hint, sender, src_chat, src_msg, file_uid, taken_at)
                                     values ($1, 'cbct', $2, $3, $4, $5, $6, $7, $8, $9, $10)
                                     on conflict (org_id, file_uid) where file_uid is not null do nothing returning id`,

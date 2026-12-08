@@ -265,8 +265,8 @@ export async function captureRoutes(app: FastifyInstance) {
     const who = await patientLines(a.org_id, b.label);
     const text = `⚠️ ${b.text || 'Skan tayyor, eksport qilinmagan'}\n${who.text || '👤 ismsiz'}\n🗂 ${b.order}${at && !Number.isNaN(+at) ? `\n🕒 ${at.toLocaleString('ru-RU', tz)}` : ''}\n${br?.name ?? ''} · ${a.name}`;
     try {
-      const sent = await broadcastText(a.org_id, text);
-      await pool.query('update capture_scan_notes set sent_to = $2 where id = $1', [id, sent]);
+      const { sent, msg } = await broadcastText(a.org_id, text);
+      await pool.query('update capture_scan_notes set sent_to = $2, msg_chat = $3, msg_id = $4 where id = $1', [id, sent, msg?.chat ?? null, msg?.id ?? null]);
       return { ok: true, sent_to: sent };
     } catch (e: any) {
       req.log.error(e, 'skaner eslatmasi');
@@ -464,6 +464,19 @@ export async function captureRoutes(app: FastifyInstance) {
       }
     }
     return rows.map(scanRow);
+  });
+
+  // «Eksport qilinmagan» eslatmalari (oxirgi 14 kun): shu bemor nomi bilan keyinroq ZIP kelgan bo'lsa — ko'rsatilmaydi.
+  app.get('/api/scan-notes', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'patients.view')) throw forbidden();
+    const notes = await many<any>(pool, `select n.id, n.order_no, n.label, coalesce(n.scanned_at, n.created_at) at, n.msg_chat, n.msg_id, b.name branch
+                                           from capture_scan_notes n left join capture_agents a on a.id = n.agent_id left join branches b on b.id = a.branch_id
+                                          where n.org_id = $1 and n.created_at > now() - interval '14 days' order by n.created_at desc limit 200`, [m.org_id]);
+    if (!notes.length) return [];
+    const scans = await many<any>(pool, `select label, created_at from capture_scans where org_id = $1 and kind = 'scan' and created_at > now() - interval '15 days'`, [m.org_id]);
+    const key = (x: string | null) => scanName(x).toLowerCase().replace(/[ʻʼ‘’`'\s]/g, '');
+    return notes.filter((n) => !key(n.label) || !scans.some((s) => key(s.label) === key(n.label) && s.created_at >= n.at)).map(scanRow);
   });
 
   app.get<{ Params: { id: string } }>('/api/patients/:id/scans', async (req) => {

@@ -16,3 +16,7 @@ create index if not exists capture_scans_new on capture_scans (org_id, kind) whe
 
 alter table orgs add column if not exists cbct_chat_id text;     -- 3D rentgenlar tashlanadigan Telegram guruh
 alter table orgs add column if not exists cbct_link_code text;
+
+-- «Eksport qilinmagan» eslatmasi: kanaldagi xabar (ro'yxatdagi Telegram tugmasi uchun).
+alter table capture_scan_notes add column if not exists msg_chat text;
+alter table capture_scan_notes add column if not exists msg_id bigint;

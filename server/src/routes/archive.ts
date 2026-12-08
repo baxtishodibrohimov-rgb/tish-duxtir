@@ -14,7 +14,7 @@ export async function archiveRoutes(app: FastifyInstance) {
 
   app.get('/api/archive/status', async (req) => {
     const m = guard(req);
-    const o = await one<any>(pool, `select telegram_archive_chat_id chat, archive_link_code code, archive_keep_days keep, archive_last_run::text last_run from orgs where id = $1`, [m.org_id]);
+    const o = await one<any>(pool, `select telegram_archive_chat_id chat, scan_chat_id scan_chat, archive_link_code code, archive_keep_days keep, archive_last_run::text last_run from orgs where id = $1`, [m.org_id]);
     const s = await one<any>(pool, `select
         count(*) filter (where archived_at is null and local_deleted_at is null)::int pending,
         coalesce(sum(size_bytes) filter (where archived_at is null and local_deleted_at is null), 0)::bigint pending_bytes,
@@ -24,7 +24,7 @@ export async function archiveRoutes(app: FastifyInstance) {
         coalesce(sum(size_bytes) filter (where local_deleted_at is null), 0)::bigint local_bytes,
         count(*) filter (where archive_error is not null and archived_at is null)::int errors
       from record_files where org_id = $1`, [m.org_id]);
-    return { bot: enabled(), linked: !!o?.chat, code: o?.code ?? null, keep_days: o?.keep ?? 7, last_run: o?.last_run ?? null, ...s };
+    return { bot: enabled(), linked: !!o?.chat, via_scan: !o?.chat && !!o?.scan_chat, code: o?.code ?? null, keep_days: o?.keep ?? 7, last_run: o?.last_run ?? null, ...s };
   });
 
   // Ulash kodi: kanalga "/arxiv <kod>" yoziladi.

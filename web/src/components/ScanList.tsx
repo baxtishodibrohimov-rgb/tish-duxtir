@@ -2,7 +2,7 @@
 // «Telegram» tugmasi kanaldagi xabarni ochadi. Bemorga biriktirilganda kanaldagi izoh ham shu bemor ismiga o'zgaradi.
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Box, Check, ScanLine, Search, Send, UserCheck, UserPlus } from 'lucide-react';
+import { AlertTriangle, Box, Check, ScanLine, Search, Send, UserCheck, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
@@ -79,6 +79,8 @@ export function ScanList({ kind, fresh }: { kind: ScanKind; fresh?: boolean }) {
         </label>
         <span className="text-sm text-sub">{rows.length} ta</span>
       </div>
+
+      {kind === 'scan' && <ScanNotes />}
 
       {all.length === 0 ? (
         <Card><Empty icon={fresh ? <Check size={28} /> : <K.icon size={28} />}>
@@ -165,6 +167,29 @@ export function PatientScans({ patientId }: { patientId: string }) {
           </div>
         );
       })}
+    </Card>
+  );
+}
+
+interface Note { id: string; order_no: string; label: string | null; at: string; branch: string | null; link: string | null }
+
+/** Skaner dasturida skan qilingan, lekin ZIP eksport qilinmagan ishlar (agent 15 daqiqadan keyin eslatadi). */
+function ScanNotes() {
+  const q = useQuery({ queryKey: ['scans', 'notes'], queryFn: () => http.get<Note[]>('/api/scan-notes'), refetchInterval: 60_000 });
+  const rows = q.data ?? [];
+  if (!rows.length) return null;
+  return (
+    <Card className="flex flex-col gap-1 border-[#f59e0b] bg-[#fffbeb] p-3">
+      <b className="flex items-center gap-2 text-[#b45309]"><AlertTriangle size={17} /> Eksport qilinmagan ({rows.length})</b>
+      <span className="text-xs text-sub">Skaner dasturida skan qilingan, lekin «Export» bosilmagan — ZIP fayl hali kelmagan. Skanerda eksport qiling.</span>
+      {rows.map((n) => (
+        <div key={n.id} className="flex flex-wrap items-center gap-2 border-t border-[#fde68a] pt-1.5 text-sm">
+          <span className="font-medium">{cleanLabel(n.label) || 'Ismsiz'}</span>
+          <span className="text-sub">· {dmy(n.at)} {hm(n.at)}{n.branch ? ` · ${n.branch}` : ''} · <span className="text-faint">{n.order_no}</span></span>
+          <span className="flex-1" />
+          {n.link && <TgButton s={{ link: n.link, status: 'sent' }} small />}
+        </div>
+      ))}
     </Card>
   );
 }
