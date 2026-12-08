@@ -13,6 +13,7 @@ import { can } from '../perms.js';
 import { bad, forbidden, notFound, HttpError } from '../errors.js';
 import { staffSummary, staffLines, techSummary, today } from '../ledger.js';
 import { buildXlsx, fileSafe, type XCell, type XSheet } from '../xlsx.js';
+import { cbctMessage } from '../scans.js';
 
 let botUsername: string | null = null;
 export const API = () => `${config.telegramApi}/bot${config.telegramToken}`;
@@ -117,6 +118,21 @@ export async function notifyPayout(moveId: string) {
   }
 }
 
+/** Foydalanuvchi qaysi klinikalarning 3D rentgen guruhida a'zo (10 daqiqa kesh). */
+const memberCache = new Map<string, { at: number; orgs: string[] }>();
+async function cbctOrgsOf(userId: number) {
+  const k = String(userId);
+  const c = memberCache.get(k);
+  if (c && Date.now() - c.at < 10 * 60_000) return c.orgs;
+  const out: string[] = [];
+  for (const o of await many<any>(pool, 'select id, cbct_chat_id chat from orgs where cbct_chat_id is not null')) {
+    const st = await tg<any>('getChatMember', { chat_id: o.chat, user_id: userId }).then((r) => r?.status).catch(() => null);
+    if (st && ['creator', 'administrator', 'member', 'restricted'].includes(st)) out.push(o.id);
+  }
+  memberCache.set(k, { at: Date.now(), orgs: out });
+  return out;
+}
+
 export async function telegramRoutes(app: FastifyInstance) {
   // Ishga tushganda: bot nomini olish va webhookni o'rnatish.
   if (enabled()) {
@@ -205,6 +221,40 @@ export async function telegramRoutes(app: FastifyInstance) {
           [conn.owner_user_id, bm.chat.id, name, bm.chat.username ?? null]).catch((e) => req.log.error(e));
       }
       return { ok: true };
+    }
+    // ---- 3D rentgen guruhi: botni guruhga administrator qilib, guruhga "/rentgen <kod>" yoziladi (Sozlamalar → Rasm agenti) ----
+    const gm = body.message;
+    if (gm?.chat && (gm.chat.type === 'group' || gm.chat.type === 'supergroup')) {
+      const gid = String(gm.chat.id);
+      try {
+        if (gm.migrate_to_chat_id) { await pool.query('update orgs set cbct_chat_id = $2 where cbct_chat_id = $1', [gid, String(gm.migrate_to_chat_id)]); return { ok: true }; }
+        const gt = String(gm.text ?? '').trim();
+        if (/^\/rentgen(@\w+)?(\s|$)/.test(gt)) {
+          const code = gt.split(/\s+/)[1] ?? '';
+          const org = code ? await one<any>(pool, 'update orgs set cbct_chat_id = $2, cbct_link_code = null where cbct_link_code = $1 returning name', [code, gid]) : null;
+          await tg('sendMessage', { chat_id: gm.chat.id, text: org ? `✅ Bu guruh «${org.name}» 3D rentgenlari uchun ulandi. Guruhga tashlangan fayllar Tish Duxtir bulutchasiga va skaner kanaliga tushadi.` : 'Kod noto‘g‘ri. Dasturda Sozlamalar → Rasm agenti bo‘limidan yangi kod oling.' }).catch(() => {});
+          if (org) await tg('deleteMessage', { chat_id: gm.chat.id, message_id: gm.message_id }).catch(() => {});
+          return { ok: true };
+        }
+        for (const o of await many<any>(pool, 'select id from orgs where cbct_chat_id = $1', [gid])) await cbctMessage(o.id, gm, req.log);
+      } catch (e) { req.log.error(e, '3D rentgen guruhi'); }
+      return { ok: true };
+    }
+    // Guruhdan botga forward qilingan (yoki to'g'ridan yuborilgan) 3D rentgenlar — faqat guruh a'zolaridan.
+    if (gm?.chat?.type === 'private' && gm.from?.id && (gm.forward_origin || gm.forward_date || gm.document || gm.video)) {
+      try {
+        const orgs = await cbctOrgsOf(gm.from.id);
+        if (orgs.length) {
+          let added = 0;
+          for (const id of orgs) if (await cbctMessage(id, gm, req.log)) added++;
+          if (added && (gm.document || gm.video)) await tg('setMessageReaction', { chat_id: gm.chat.id, message_id: gm.message_id, reaction: [{ type: 'emoji', emoji: '👌' }] }).catch(() => {});
+          return { ok: true };
+        }
+        if (gm.document || gm.video) {
+          await tg('sendMessage', { chat_id: gm.chat.id, reply_markup: NO_KB, text: 'Fayl qabul qilinmadi: siz 3D rentgen guruhi a’zosi emassiz.' }).catch(() => {});
+          return { ok: true };
+        }
+      } catch (e) { req.log.error(e, '3D rentgen forward'); return { ok: true }; }
     }
     // Botga shaxsiy yozgan har kim — biznes orqali bormasa, bot orqali yuborish mumkin bo'ladi.
     if (body.message?.chat?.type === 'private') {

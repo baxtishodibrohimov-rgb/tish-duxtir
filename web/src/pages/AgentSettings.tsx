@@ -74,7 +74,7 @@ export function AgentSettings() {
 }
 
 interface ScanCfg {
-  bot: boolean; max_mb: number; linked: boolean; code: string | null; staff: string[];
+  bot: boolean; max_mb: number; linked: boolean; code: string | null; staff: string[]; cbct_linked: boolean; cbct_code: string | null;
   people: { id: string; name: string; type: string; telegram_name: string | null }[];
   recent: { name: string; size_bytes: number; sent_to: number; error: string | null; created_at: string; pending: boolean; old: boolean; agent: string | null }[];
 }
@@ -86,6 +86,8 @@ function ScanSettings() {
   const link = useAction(() => http.post('/api/capture/scan-link'), { onDone: () => void q.refetch() });
   const unlink = useAction(() => http.del('/api/capture/scan-link'), { success: 'Kanal uzildi', onDone: () => void q.refetch() });
   const save = useAction((staff: string[]) => http.patch('/api/capture/scan-settings', { staff }), { onDone: () => void q.refetch() });
+  const glink = useAction(() => http.post('/api/capture/cbct-link'), { onDone: () => void q.refetch() });
+  const gunlink = useAction(() => http.del('/api/capture/cbct-link'), { success: 'Guruh uzildi', onDone: () => void q.refetch() });
   const s = q.data;
   if (!s) return null;
   const toggle = (id: string) => save.mutate(s.staff.includes(id) ? s.staff.filter((x) => x !== id) : [...s.staff, id]);
@@ -107,6 +109,22 @@ function ScanSettings() {
             <Button size="sm" className="w-fit" onClick={() => void q.refetch()}>Tekshirish</Button>
           </span>
         ) : <Button size="sm" className="w-fit" disabled={!s.bot} onClick={() => link.mutate(undefined)} loading={link.isPending}><Send size={14} /> Kanalni ulash</Button>}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <b>3D rentgen guruhi</b>
+        <span className="text-sub">Rentgenchilar 3D rentgen (RAR) tashlaydigan Telegram guruh. Har bir fayl kanalga ko‘chiriladi va bulutchada «3D rentgen» bo‘limiga tushadi — u yerda bemorga biriktirasiz.
+          Guruhdagi eski fayllarni botga <b>forward</b> qiling (guruh a’zosi bo‘lsangiz qabul qilinadi).</span>
+        {s.cbct_linked ? (
+          <span className="flex flex-wrap items-center gap-2"><span className="text-ok">✓ Guruh ulangan</span>
+            <Button size="sm" variant="ghost" onClick={() => gunlink.mutate(undefined)} loading={gunlink.isPending}>Uzish</Button></span>
+        ) : s.cbct_code ? (
+          <span className="flex flex-col gap-1 text-sub">
+            <span>Botni guruhga <b>administrator</b> qilib qo‘shing, keyin guruhga shu xabarni yozing:</span>
+            <code className="w-fit rounded bg-muted px-2 py-1 text-[13px] text-fg">/rentgen {s.cbct_code}</code>
+            <Button size="sm" className="w-fit" onClick={() => void q.refetch()}>Tekshirish</Button>
+          </span>
+        ) : <Button size="sm" className="w-fit" disabled={!s.bot} onClick={() => glink.mutate(undefined)} loading={glink.isPending}><Send size={14} /> Guruhni ulash</Button>}
       </div>
 
       <div className="flex flex-col gap-1.5">

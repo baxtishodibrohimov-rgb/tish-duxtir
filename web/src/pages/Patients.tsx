@@ -6,15 +6,17 @@ import { useList, byId } from '@/lib/hooks';
 import { phoneFmt } from '@/lib/format';
 import { usePatientBalances } from '@/components/VisitModal';
 import { ChevronDown } from 'lucide-react';
-import { Link, navigate, useTitle } from '@/lib/router';
+import { Link, navigate, useQueryParam, useTitle } from '@/lib/router';
+import { SCAN_KIND, ScanList } from '@/components/ScanList';
 import type { Patient, PatientStatus } from '@/lib/types';
-import { Button, Empty, PageLoader, TD, TH } from '@/components/ui';
+import { Button, Empty, PageLoader, TD, TH, cx } from '@/components/ui';
 
 const PAGE = 50;
 
 export function Patients() {
   useTitle('Bemorlar');
   const { can } = useOrg();
+  const [v, setV] = useQueryParam<'' | 'scan' | 'cbct'>('v', '');
   const [q, setQ] = useState('');
   const [imp, setImp] = useState(false);
   const [dq, setDq] = useState('');
@@ -31,6 +33,15 @@ export function Patients() {
   return (
     <div className="flex flex-col gap-2 px-3 pt-2 pb-6 md:px-6 md:pt-1">
       <div className="flex flex-wrap items-center gap-3">
+        <div role="tablist" aria-label="Bo‘lim" className="flex rounded-lg bg-muted p-[3px]">
+          {([['', 'Bemorlar', null], ['scan', 'Skaner', SCAN_KIND.scan.icon], ['cbct', '3D rentgen', SCAN_KIND.cbct.icon]] as const).map(([k, l, Ic]) => (
+            <button key={k} type="button" role="tab" aria-selected={v === k} onClick={() => setV(k)}
+              className={cx('inline-flex h-9 items-center gap-1.5 rounded-md px-3 text-sm md:h-[26px]', v === k ? 'bg-white font-semibold shadow-sm' : 'text-sub hover:text-fg')}>
+              {Ic && <Ic size={14} />}{l}
+            </button>
+          ))}
+        </div>
+        {!v && <>
         <div className="relative min-w-[240px] flex-1 sm:max-w-[448px]">
           <label htmlFor="q" className="sr-only">Bemorni qidirish</label>
           <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-faint" />
@@ -51,7 +62,10 @@ export function Patients() {
         {can('patients.edit') && (
           <Link to="/patients/new" className="ml-2 inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 md:h-7 text-sm font-medium !text-white no-underline hover:bg-primary-hover"><Plus size={16} /> Yangi bemor</Link>
         )}
+        </>}
       </div>
+
+      {v ? <ScanList kind={v} /> : <>
 
       <div className="app-card overflow-x-auto rounded-card border border-line bg-white">
         {list.isLoading ? <PageLoader /> : rows.length === 0 ? <Empty>{dq ? 'Hech narsa topilmadi' : 'Hali bemorlar yo‘q'}</Empty> : (
@@ -117,6 +131,7 @@ export function Patients() {
       {(list.data?.length ?? 0) > limit && (
         <div className="flex justify-center"><Button onClick={() => setLimit(limit + PAGE)}>Yana ko‘rsatish</Button></div>
       )}
+      </>}
       <PatientImport open={imp} onClose={() => setImp(false)} />
     </div>
   );

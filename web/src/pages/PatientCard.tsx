@@ -13,6 +13,7 @@ import { NewPatient } from './NewPatient';
 import { Plans } from '@/components/Plans';
 import { FileThumb, HistoryTab } from '@/components/History';
 import { VisitModal } from '@/components/VisitModal';
+import { PatientScans } from '@/components/ScanList';
 import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 export { VISIT_STATUS } from '@/lib/visit';
@@ -368,6 +369,7 @@ function FilesTab({ p }: { p: Patient }) {
           <span className="text-xs text-sub">Rasm, PDF yoki audio, har biri 25 MB gacha</span>
         </Card>
       )}
+      <PatientScans patientId={p.id} />
       {all.length > 0 && (
         <div role="tablist" className="flex flex-wrap gap-1.5">
           {([['all', 'Hammasi'], ['xray', 'Rentgen'], ['image', 'Foto'], ['other', 'Hujjatlar']] as const).filter(([k]) => k === 'all' || cnt[k] > 0).map(([k, t]) => (

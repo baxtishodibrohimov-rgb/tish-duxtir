@@ -8,6 +8,8 @@ import { useAction } from '@/lib/hooks';
 import { dmy, hm, isoDate } from '@/lib/format';
 import { useQueryParam, useTitle } from '@/lib/router';
 import { PatientPicker } from '@/components/PatientPicker';
+import { SCAN_KIND, ScanList } from '@/components/ScanList';
+import { useCapture } from '@/lib/capture';
 import { ToothIcon } from '@/pages/Settings';
 import { Button, Card, Confirm, Empty, Modal, PageLoader, cx } from '@/components/ui';
 
@@ -40,7 +42,8 @@ export function CaptureInbox() {
   useTitle('Kelgan rasmlar');
   const { branch, can } = useOrg();
   const qc = useQueryClient();
-  const [view, setView] = useQueryParam<'' | 'handy' | 'camera'>('v', '');
+  const [view, setView] = useQueryParam<'' | 'handy' | 'camera' | 'scan' | 'cbct'>('v', '');
+  const cap = useCapture().data;
   const q = useQuery({ queryKey: ['capture', 'inbox', branch.id], queryFn: () => http.get<Item[]>(`/api/capture/inbox?branch=${branch.id}`), refetchInterval: 30000 });
   const done = () => { void qc.invalidateQueries({ queryKey: ['capture'] }); void qc.invalidateQueries({ queryKey: ['record_files'] }); };
   const all = q.data ?? [];
@@ -63,18 +66,24 @@ export function CaptureInbox() {
       <div className="flex flex-wrap items-center gap-3">
         {view && <button type="button" onClick={() => setView('')} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line bg-white px-3 text-sm hover:bg-muted"><ArrowLeft size={16} /> Orqaga</button>}
         <h1 className="m-0 flex items-center gap-2 text-2xl font-semibold">
-          {view === 'handy' ? <><ToothIcon size={24} /> Handy — rentgenlar</> : view === 'camera' ? <><Camera size={24} className="text-primary" /> Kamera — fotolar</> : <><Images size={24} className="text-primary" /> Kelgan rasmlar</>}
+          {view === 'handy' ? <><ToothIcon size={24} /> Rentgen — Handy</> : view === 'camera' ? <><Camera size={24} className="text-primary" /> Kamera — fotolar</>
+            : view === 'scan' || view === 'cbct' ? <>{(() => { const I = SCAN_KIND[view].icon; return <I size={24} className="text-primary" />; })()} {SCAN_KIND[view].title} — biriktirilmaganlar</>
+            : <><Images size={24} className="text-primary" /> Kelgan rasmlar</>}
         </h1>
       </div>
 
       {!view && (
         <>
-          <p className="m-0 text-sm text-sub">Kompyuterdagi agent yuborgan, hali bemorga biriktirilmagan rasmlar. Bo‘limni tanlang.</p>
+          <p className="m-0 text-sm text-sub">Hali bemorga biriktirilmagan rasmlar, skanlar va 3D rentgenlar. Bo‘limni tanlang.</p>
           <div className="grid gap-4 sm:grid-cols-2 lg:max-w-[900px]">
-            <SourceCard icon={<ToothIcon size={30} />} title="Handy" sub="rentgen" onClick={() => setView('handy')}
+            <SourceCard icon={<ToothIcon size={30} />} title="Rentgen" sub="Handy" onClick={() => setView('handy')}
               line={handy.length ? `${handyGroups.length} ta bemor · ${handy.length} ta rentgen` : 'Bo‘sh'} last={handy[0]?.taken_at} />
             <SourceCard icon={<Camera size={30} className="text-primary" />} title="Kamera" sub="foto" onClick={() => setView('camera')}
               line={camera.length ? `${camera.length} ta rasm` : 'Bo‘sh'} last={camera[0]?.taken_at} />
+            <SourceCard icon={<SCAN_KIND.scan.icon size={30} className="text-primary" />} title="Skaner" sub="ZIP" onClick={() => setView('scan')}
+              line={cap?.scans?.scan ? `${cap.scans.scan} ta skan` : 'Bo‘sh'} />
+            <SourceCard icon={<SCAN_KIND.cbct.icon size={30} className="text-primary" />} title="3D rentgen" sub="Telegram guruhidan" onClick={() => setView('cbct')}
+              line={cap?.scans?.cbct ? `${cap.scans.cbct} ta fayl` : 'Bo‘sh'} />
           </div>
         </>
       )}
@@ -84,6 +93,8 @@ export function CaptureInbox() {
         : <div className="grid items-start gap-4 md:grid-cols-2 xl:grid-cols-3">
             {handyGroups.map((g) => <HandyCard key={g[0]!.id} items={g} canEdit={editable} onDone={done} />)}
           </div>)}
+
+      {(view === 'scan' || view === 'cbct') && <ScanList kind={view} fresh />}
 
       {view === 'camera' && (camera.length === 0
         ? <Card><Empty icon={<Check size={28} />}>Hamma fotolar bemorlarga biriktirilgan</Empty></Card>

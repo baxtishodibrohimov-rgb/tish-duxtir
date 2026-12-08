@@ -261,12 +261,13 @@ const LAB_ALERT: Record<LabAlert['kind'], { dot: string; btn: string; text: (a: 
 function InboxCloud() {
   const { data } = useCapture();
   const { path } = useLocation();
-  if (!data?.agents) return null;
+  const n = (data?.inbox ?? 0) + (data?.scans?.scan ?? 0) + (data?.scans?.cbct ?? 0);
+  if (!data?.agents && !n) return null;
   return (
-    <Link to="/capture" aria-label="Kelgan rasmlar" title={`Kelgan rasmlar${data.inbox ? `: ${data.inbox} ta` : ''}`}
+    <Link to="/capture" aria-label="Kelgan rasmlar" title={`Kelgan rasmlar${n ? `: ${n} ta` : ''}`}
       className={cx('relative grid h-10 w-10 md:h-[30px] md:w-[30px] place-items-center rounded-full !text-sub no-underline hover:bg-muted hover:!text-fg', path === '/capture' && 'bg-muted !text-fg')}>
       <CloudDownload size={18} />
-      <Count n={data.inbox} tone="bg-primary" />
+      <Count n={n} tone="bg-primary" />
     </Link>
   );
 }

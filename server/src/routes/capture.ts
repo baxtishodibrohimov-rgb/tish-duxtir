@@ -16,7 +16,7 @@ import { config } from '../config.js';
 import { HttpError, bad, forbidden, notFound } from '../errors.js';
 import { enabled as tgEnabled } from './telegram.js';
 import { TG_UPLOAD_MAX } from '../archive.js';
-import { broadcastText, processScans, scanTargets } from '../scans.js';
+import { assignScan, broadcastText, patientLines, processScans, scanName, scanTargets, suggestPatients } from '../scans.js';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.dcm': 'application/dicom' };
@@ -74,44 +74,6 @@ const newCode = async () => {
   }
   throw new Error('Kod yaratib bo‘lmadi');
 };
-
-/** Agent yuborgan ismdan («Eski skan · Ism Familiya · 19.11.2026», «Handy: ...») faqat bemor ismini ajratish. */
-export function scanName(label: string | null | undefined) {
-  return (label ?? '').replace(/^\s*eski skan\s*[·:—-]?\s*/i, '').replace(/^\s*handy:\s*/i, '')
-    .replace(/\s*[·—-]\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '').trim();
-}
-
-/** Ism bo'yicha dasturdagi bemor: ismning hamma so'zlari F.I.O.da bo'lsa (tartibi muhim emas) va FAQAT BITTA bemor mos kelsa. */
-export async function findPatientByName(orgId: string, name: string) {
-  // Tutuq belgisi e'tiborsiz: «Qochqorova» = «Qo‘chqorova».
-  const norm = (x: string) => x.toLowerCase().replace(/[ʻʼ‘’`'%_\\]/g, '');
-  const words = norm(name).split(/\s+/).filter((w) => w.length >= 2).slice(0, 4);
-  if (words.length < 2) return null;   // bitta so'z (faqat ism) — adashish xavfi katta
-  const rows = await many<any>(pool, `
-    select p.id, p.full_name, p.card_number, p.phone from patients p
-     where p.org_id = $1 and p.deleted_at is null
-       and translate(lower(p.full_name), 'ʻʼ‘’\`''', '') like all ($2::text[])
-     limit 2`, [orgId, words.map((w) => `%${w}%`)]);
-  return rows.length === 1 ? rows[0] as { id: string; full_name: string; card_number: string | null; phone: string | null } : null;
-}
-
-/** Telegram heshtegi: #Axmedova_Gulsora (harf, raqam va _ dan boshqasi olib tashlanadi). */
-export function hashtag(name: string) {
-  const t = name.replace(/[ʻʼ‘’`']/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean).join('_');
-  return t && !/^\d+$/.test(t) ? `#${t}` : '';
-}
-
-/** Izohdagi bemor qatori: «👤 Ism · karta 123 · +998...» va keyingi qatorda heshteg. */
-export async function patientLines(orgId: string, label: string | null | undefined) {
-  const name = scanName(label);
-  if (!name) return { text: '', patientId: null as string | null };
-  const p = await findPatientByName(orgId, name).catch(() => null);
-  const d = (p?.phone ?? '').replace(/\D/g, '').replace(/^998/, '');
-  const phone = d.length === 9 ? `+998 ${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 7)} ${d.slice(7)}` : p?.phone ?? '';
-  const who = p ? [p.full_name, p.card_number ? `karta ${p.card_number}` : '', phone].filter(Boolean).join(' · ') : name;
-  const tag = hashtag(p?.full_name ?? name);
-  return { text: `👤 ${who}${tag ? `\n${tag}` : ''}`, patientId: p?.id ?? null };
-}
 
 export async function captureRoutes(app: FastifyInstance) {
   // ======================= Agent =======================
@@ -269,7 +231,7 @@ export async function captureRoutes(app: FastifyInstance) {
       const caption = `🗂 Skaner fayli: ${name}${who.text ? `\n${who.text}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
       // Eski skan (agent kuzatuvidan oldingi): faqat kanalga boradi. Belgisi: old=1 yoki label «Eski skan» bilan boshlanadi.
       const old = /^(1|true)$/i.test(f('old') ?? '') || /^eski skan/i.test(label ?? '');
-      const r = await one<any>(pool, `insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old, label, taken_at, patient_id)
+      const r = await one<any>(pool, `insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old, label, taken_at, suggest_id)
                                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id`,
         [a.org_id, a.id, name, size, rel, caption, hash, old, label ?? null, taken && !Number.isNaN(+taken) ? taken : null, who.patientId]);
       void processScans(req.log);
@@ -322,12 +284,16 @@ export async function captureRoutes(app: FastifyInstance) {
   app.get<{ Querystring: { branch?: string } }>('/api/capture/active', async (req) => {
     const m = requireMember(req);
     const br = req.query.branch;
-    if (!br || !m.branch_ids.includes(br)) return { agents: 0, session: null, inbox: 0 };
+    // Bulutchadagi biriktirilmagan yangi skaner va 3D rentgenlar (butun klinika bo'yicha).
+    const sc = can(m, 'patients.view') ? await one<any>(pool, `select count(*) filter (where kind = 'scan')::int scan, count(*) filter (where kind = 'cbct')::int cbct
+                                                                  from capture_scans where org_id = $1 and patient_id is null and not old`, [m.org_id]) : null;
+    const scans = { scan: sc?.scan ?? 0, cbct: sc?.cbct ?? 0 };
+    if (!br || !m.branch_ids.includes(br)) return { agents: 0, session: null, inbox: 0, scans };
     const ag = await one<any>(pool, `select count(*)::int n, count(*) filter (where last_seen_at > now() - interval '2 minutes')::int online
                                        from capture_agents where branch_id = $1 and token_hash is not null`, [br]);
-    if (!ag?.n) return { agents: 0, online: 0, session: null, inbox: 0 };
+    if (!ag?.n) return { agents: 0, online: 0, session: null, inbox: 0, scans };
     const [s, inbox] = await Promise.all([activeSession(br), one<any>(pool, 'select count(*)::int n from capture_inbox where branch_id = $1', [br])]);
-    return { agents: ag.n, online: ag.online, session: s, inbox: inbox?.n ?? 0 };
+    return { agents: ag.n, online: ag.online, session: s, inbox: inbox?.n ?? 0, scans };
   });
 
   app.post('/api/capture/start', async (req) => {
@@ -468,32 +434,63 @@ export async function captureRoutes(app: FastifyInstance) {
   });
 
   // Skaner fayllari kimga boradi: Telegram kanal (/skaner <kod>) va tanlangan xodimlar.
-  // Laboratoriya → «Skanerlar»: filialga kelgan skaner fayllari ro'yxati. Fayl serverda saqlanmaydi —
-  // «Telegramdan topish» kanaldagi xabarni ochadi (t.me/c/<kanal>/<xabar>, kanal a'zolari uchun ishlaydi).
-  app.get<{ Querystring: Record<string, string> }>('/api/lab/scans', async (req) => {
+  // Skaner (kind=scan) va 3D rentgen (kind=cbct) ro'yxati. new=1 — bulutcha: hali biriktirilmagan yangilari (takliflar bilan).
+  // Fayl serverda saqlanmaydi — «Telegram» tugmasi kanaldagi xabarni ochadi (t.me/c/<kanal>/<xabar>, kanal a'zolari uchun).
+  const scanRow = ({ msg_chat, msg_id, ...r }: any) => {
+    const c = /^-100(\d+)$/.exec(String(msg_chat ?? ''));
+    return { ...r, link: c && msg_id ? `https://t.me/c/${c[1]}/${msg_id}` : null };
+  };
+  const SCAN_SELECT = `select s.id, s.kind, s.name, s.size_bytes, s.created_at, coalesce(s.taken_at, s.created_at) at, s.old, s.label, s.hint, s.sender,
+                              s.patient_id, p.full_name patient_name, p.card_number, s.suggest_id, s.msg_chat, s.msg_id, b.name branch,
+                              case when s.sent_at is not null then 'sent' when s.storage_path is not null or (s.kind = 'cbct' and s.attempts < 6) then 'queued' else 'failed' end status
+                         from capture_scans s
+                         left join patients p on p.id = s.patient_id and p.deleted_at is null
+                         left join capture_agents a on a.id = s.agent_id
+                         left join branches b on b.id = a.branch_id`;
+
+  app.get<{ Querystring: Record<string, string> }>('/api/scans', async (req) => {
     const m = requireMember(req);
-    const q = z.object({ branch_id: z.string().uuid() }).parse(req.query);
-    if (!m.branch_ids.includes(q.branch_id) || !can(m, 'patients.view')) throw forbidden();
-    const rows = await many<any>(pool, `select s.id, coalesce(p.full_name, s.label) label, p.card_number, s.name, s.size_bytes, s.created_at, s.taken_at, s.old, s.msg_chat, s.msg_id,
-                                               case when s.sent_at is not null then 'sent' when s.storage_path is not null then 'queued' else 'failed' end status
-                                          from capture_scans s join capture_agents a on a.id = s.agent_id
-                                          left join patients p on p.id = s.patient_id and p.deleted_at is null
-                                         where s.org_id = $1 and a.branch_id = $2
-                                         order by coalesce(s.taken_at, s.created_at) desc limit 500`, [m.org_id, q.branch_id]);
-    return rows.map(({ msg_chat, msg_id, ...r }) => {
-      const c = /^-100(\d+)$/.exec(String(msg_chat ?? ''));
-      return { ...r, link: c && msg_id ? `https://t.me/c/${c[1]}/${msg_id}` : null };
-    });
+    if (!can(m, 'patients.view')) throw forbidden();
+    const q = z.object({ kind: z.enum(['scan', 'cbct']), new: z.string().optional() }).parse(req.query);
+    const fresh = q.new === '1';
+    const rows = await many<any>(pool, `${SCAN_SELECT} where s.org_id = $1 and s.kind = $2 ${fresh ? 'and s.patient_id is null and not s.old' : ''}
+                                         order by coalesce(s.taken_at, s.created_at) desc limit ${fresh ? 300 : 2000}`, [m.org_id, q.kind]);
+    if (fresh) {
+      const ids = [...new Set(rows.map((r) => r.suggest_id).filter(Boolean))];
+      const sp = ids.length ? await many<any>(pool, 'select id, full_name, card_number from patients where id = any($1) and deleted_at is null', [ids]) : [];
+      for (const r of rows) {
+        const one_ = sp.find((x) => x.id === r.suggest_id);
+        r.suggest = one_ ? [one_] : await suggestPatients(m.org_id, `${r.hint ?? ''} ${scanName(r.label)} ${String(r.name).replace(/\.[^.]+$/, '')}`).catch(() => []);
+      }
+    }
+    return rows.map(scanRow);
+  });
+
+  app.get<{ Params: { id: string } }>('/api/patients/:id/scans', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'patients.view')) throw forbidden();
+    const rows = await many<any>(pool, `${SCAN_SELECT} where s.org_id = $1 and s.patient_id = $2 order by coalesce(s.taken_at, s.created_at) desc`, [m.org_id, req.params.id]);
+    return rows.map(scanRow);
+  });
+
+  app.post<{ Params: { id: string } }>('/api/scans/:id/assign', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'patients.edit')) throw forbidden();
+    const b = z.object({ patient_id: z.string().uuid().nullable() }).parse(req.body);
+    const r = await assignScan(m.org_id, req.params.id, b.patient_id, m.user_id);
+    if (!r) throw notFound('Topilmadi');
+    return r;
   });
 
   app.get('/api/capture/scan-settings', async (req) => {
     const m = admin(req);
-    const o = await one<any>(pool, 'select scan_chat_id chat, scan_link_code code, scan_staff staff from orgs where id = $1', [m.org_id]);
+    const o = await one<any>(pool, 'select scan_chat_id chat, scan_link_code code, scan_staff staff, cbct_chat_id cbct, cbct_link_code cbct_code from orgs where id = $1', [m.org_id]);
     const people = await many(pool, `select id, name, type, telegram_name from counterparties
                                       where org_id = $1 and telegram_chat_id is not null and not coalesce(archived, false) order by name`, [m.org_id]);
-    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, s.old, s.sent_at is null and s.storage_path is not null pending, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
+    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, s.old, s.kind, s.sent_at is null and s.storage_path is not null pending, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
                                       where s.org_id = $1 order by s.created_at desc limit 5`, [m.org_id]);
-    return { bot: tgEnabled(), max_mb: Math.round(TG_UPLOAD_MAX / 1024 / 1024), linked: !!o?.chat, code: o?.code ?? null, staff: o?.staff ?? [], people, recent };
+    return { bot: tgEnabled(), max_mb: Math.round(TG_UPLOAD_MAX / 1024 / 1024), linked: !!o?.chat, code: o?.code ?? null, staff: o?.staff ?? [], people, recent,
+             cbct_linked: !!o?.cbct, cbct_code: o?.cbct_code ?? null };
   });
 
   app.post('/api/capture/scan-link', async (req) => {
@@ -507,6 +504,21 @@ export async function captureRoutes(app: FastifyInstance) {
   app.delete('/api/capture/scan-link', async (req) => {
     const m = admin(req);
     await pool.query('update orgs set scan_chat_id = null, scan_link_code = null where id = $1', [m.org_id]);
+    return { ok: true };
+  });
+
+  // 3D rentgen guruhi: botni guruhga administrator qilib, guruhga "/rentgen <kod>" yoziladi.
+  app.post('/api/capture/cbct-link', async (req) => {
+    const m = admin(req);
+    if (!tgEnabled()) throw bad('Telegram bot sozlanmagan');
+    const code = crypto.randomBytes(6).toString('hex');
+    await pool.query('update orgs set cbct_link_code = $2 where id = $1', [m.org_id, code]);
+    return { code };
+  });
+
+  app.delete('/api/capture/cbct-link', async (req) => {
+    const m = admin(req);
+    await pool.query('update orgs set cbct_chat_id = null, cbct_link_code = null where id = $1', [m.org_id]);
     return { ok: true };
   });
 
