@@ -326,7 +326,7 @@ function Photos({ files, onOpen }: { files: HFile[]; onOpen: (i: number) => void
     <div className="flex flex-wrap gap-1">
       {files.map((f, i) => f.kind === 'image' || f.kind === 'xray' ? (
         <button key={f.id} type="button" onClick={() => onOpen(i)} aria-label={`Rasm ${i + 1}`} className="relative h-[84px] w-[118px] overflow-hidden bg-muted sm:w-[146px]">
-          {f.archived ? <ArchivedTile at={f.created_at} /> : <img src={`/api/files/${f.id}`} alt="" loading="lazy" className="h-full w-full object-cover" />}
+          <FileThumb id={f.id} at={f.created_at} />
           <span className="absolute top-0.5 right-1.5 text-[13px] font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.6)]">{i + 1}</span>
         </button>
       ) : (
@@ -334,6 +334,13 @@ function Photos({ files, onOpen }: { files: HFile[]; onOpen: (i: number) => void
       ))}
     </div>
   );
+}
+
+/** Kichik nusxa (480px). Arxivdagi rasmning ham kichik nusxasi serverda qoladi; bo'lmasa — «Rasm» kartochkasi. */
+export function FileThumb({ id, at, className = 'h-full w-full object-cover' }: { id: string; at?: string; className?: string }) {
+  const [bad, setBad] = useState(false);
+  if (bad) return <ArchivedTile at={at} />;
+  return <img src={`/api/files/${id}?thumb=1`} alt="" loading="lazy" decoding="async" onError={() => setBad(true)} className={className} />;
 }
 
 /** Telegram arxivdagi rasm: serverda saqlanmaydi — chiroyli belgi, bosilsa Telegramdan yuklanadi. */
@@ -366,6 +373,7 @@ function Lightbox({ files, start, onClose }: { files: HFile[]; start: number; on
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-6" onClick={(e) => e.stopPropagation()}>
         {imgs.length > 1 && <button type="button" onClick={() => setI((i - 1 + imgs.length) % imgs.length)} aria-label="Oldingi" className="absolute left-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronLeft size={26} /></button>}
         {imgs[i]!.archived && <span className="absolute text-sm text-white/70">Telegram arxivdan yuklanmoqda…</span>}
+        <img key={`t${imgs[i]!.id}`} src={`/api/files/${imgs[i]!.id}?thumb=1`} alt="" aria-hidden className="absolute max-h-full max-w-full object-contain" />
         <img key={imgs[i]!.id} src={`/api/files/${imgs[i]!.id}`} alt="" className="relative max-h-full max-w-full object-contain" />
         {imgs.length > 1 && <button type="button" onClick={() => setI((i + 1) % imgs.length)} aria-label="Keyingi" className="absolute right-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronRight size={26} /></button>}
       </div>

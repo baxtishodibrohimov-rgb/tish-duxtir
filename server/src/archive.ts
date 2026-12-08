@@ -4,11 +4,12 @@
 //   * Asl fayl kerak bo'lsa — server uni Telegramdan olib beradi (bot 20 MB gacha faylni qaytara oladi).
 import fs from 'node:fs';
 import path from 'node:path';
+import { ensureThumb, thumbable } from './thumb.js';
 import { config } from './config.js';
 import { pool, one, many } from './db.js';
 import { API, enabled, tg } from './routes/telegram.js';
 
-const TG_DOWNLOAD_MAX = 20 * 1024 * 1024;   // bot qaytarib yuklab oladigan chegara
+export const TG_DOWNLOAD_MAX = 20 * 1024 * 1024;   // bot qaytarib yuklab oladigan chegara
 const TG_UPLOAD_MAX = 50 * 1024 * 1024;     // bot yuboradigan chegara
 
 export const absOf = (rel: string) => {
@@ -99,19 +100,20 @@ export async function archiveOrg(orgId: string, allDays = false) {
   }
 }
 
-/** Kanalga yuborilganiga N kun bo'lgan asl fayllarni serverdan o'chirish (kichik nusxa qoladi). */
+/** Kanalga yuborilganiga N kun bo'lgan asl fayllarni serverdan o'chirish (kichik nusxa qoladi — ro'yxatlarda ko'rinadi). */
 export async function cleanupOrg(orgId: string) {
   const rows = await many<any>(pool, `
-    select f.id, f.storage_path, f.thumb_path from record_files f join orgs o on o.id = f.org_id
+    select f.id, f.storage_path, f.thumb_path, f.mime from record_files f join orgs o on o.id = f.org_id
      where f.org_id = $1 and f.tg_file_id is not null and f.local_deleted_at is null
        and f.archived_at < now() - make_interval(days => o.archive_keep_days) and coalesce(f.size_bytes, 0) <= $2`, [orgId, TG_DOWNLOAD_MAX]);
   let freed = 0;
   for (const r of rows) {
     try {
       const abs = absOf(r.storage_path);
+      let thumb: string | null = r.thumb_path;
+      if (!thumb && thumbable(r.mime) && fs.existsSync(abs)) thumb = await ensureThumb(r.storage_path, abs);
       if (fs.existsSync(abs)) { freed += fs.statSync(abs).size; fs.rmSync(abs, { force: true }); }
-      if (r.thumb_path) { const t = absOf(r.thumb_path); if (fs.existsSync(t)) { freed += fs.statSync(t).size; fs.rmSync(t, { force: true }); } }
-      await pool.query('update record_files set local_deleted_at = now(), thumb_path = null where id = $1', [r.id]);
+      await pool.query('update record_files set local_deleted_at = now(), thumb_path = $2 where id = $1', [r.id, thumb]);
     } catch { /* keyingi safar */ }
   }
   return { deleted: rows.length, freed };

@@ -8,14 +8,35 @@ import crypto from 'node:crypto';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
-import { pool, tx, one, many } from '../db.js';
+import { pool, tx, one, many, type Db } from '../db.js';
+import { absIn, ensureThumb, thumbRel, thumbable, THUMB_CACHE } from '../thumb.js';
 import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { config } from '../config.js';
 import { HttpError, bad, forbidden, notFound } from '../errors.js';
+import { enabled as tgEnabled, sendDocument, tg } from './telegram.js';
 
+const SCAN_MAX = 50 * 1024 * 1024;
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.dcm': 'application/dicom' };
+
+const AUTO_TITLES = ['Rentgen', 'Foto', 'Rentgen va foto'];
+
+/** Agent rasmlari uchun davolash tarixi yozuvi («Rentgen» / «Foto» / «Rentgen va foto»). */
+async function newCaptureRecord(c: Db, o: { org: string; branch: string | null; patient: string; doctor: string | null; at: Date | string }) {
+  const r = await one<any>(c, `insert into treatment_records (org_id, branch_id, patient_id, doctor_id, created_by, title, created_at, from_capture)
+                               values ($1, $2, $3, $4, $4, 'Foto', $5, true) returning id`, [o.org, o.branch, o.patient, o.doctor, o.at]);
+  return r.id as string;
+}
+
+/** Yozuv nomi va sanasini undagi rasmlarga moslash (nomi qo'lda o'zgartirilgan bo'lsa — tegilmaydi). */
+async function syncCaptureRecord(c: Db, recordId: string) {
+  await c.query(`update treatment_records r
+                    set title = case when r.title = any($2) then case when s.x and s.p then 'Rentgen va foto' when s.x then 'Rentgen' else 'Foto' end else r.title end,
+                        created_at = least(r.created_at, s.at)
+                   from (select bool_or(kind = 'xray') x, bool_or(kind <> 'xray') p, min(coalesce(taken_at, created_at)) at from record_files where record_id = $1) s
+                  where r.id = $1 and s.at is not null`, [recordId, AUTO_TITLES]);
+}
 
 interface AgentCtx { id: string; org_id: string; branch_id: string; name: string }
 
@@ -116,7 +137,7 @@ export async function captureRoutes(app: FastifyInstance) {
     const drop = () => fs.rmSync(abs, { force: true });
 
     try {
-      return await tx(null, async (c) => {
+      const res = await tx(null, async (c) => {
         await c.query(`select pg_advisory_xact_lock(hashtext('capture:' || $1))`, [hash]);
         const dupF = await one<any>(c, `select f.id, p.full_name from record_files f join patients p on p.id = f.patient_id where f.org_id = $1 and f.sha256 = $2`, [a.org_id, hash]);
         if (dupF) { drop(); return { status: 'duplicate', patient_name: dupF.full_name }; }
@@ -130,22 +151,90 @@ export async function captureRoutes(app: FastifyInstance) {
           const p = await one<any>(c, 'select id from patients where id = $1 and org_id = $2 and deleted_at is null', [pid, a.org_id]);
           if (p) patientId = p.id;
         }
+        let recordId: string | null = null;
         if (!patientId) {
-          const s = await one<any>(c, `select s.id, s.patient_id, s.started_by from capture_sessions s where s.id = capture_session_for($1, $2)`, [a.branch_id, taken]);
-          if (s) { patientId = s.patient_id; by = s.started_by; sessionId = s.id; }
+          const s = await one<any>(c, `select s.id, s.patient_id, s.started_by, s.record_id from capture_sessions s where s.id = capture_session_for($1, $2)`, [a.branch_id, taken]);
+          if (s) { patientId = s.patient_id; by = s.started_by; sessionId = s.id; recordId = s.record_id; }
         }
         if (!patientId) {
           await c.query(`insert into capture_inbox (org_id, branch_id, agent_id, kind, storage_path, name, mime, size_bytes, taken_at, sha256, label, grp)
                          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, [a.org_id, a.branch_id, a.id, kind, rel, origName, mime, size, taken, hash, label, grp]);
           return { status: 'inbox', patient_name: null };
         }
-        await c.query(`insert into record_files (org_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, taken_at, sha256, agent_id)
-                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`, [a.org_id, patientId, kind, rel, origName, mime, size, by, taken, hash, a.id]);
+        // Davolash tarixi yozuvi: sessiya — bitta yozuv; agentda tanlangan bemor — shu kun uchun bitta yozuv.
+        if (!recordId && !sessionId) {
+          recordId = (await one<any>(c, `select r.id from treatment_records r
+                                          where r.org_id = $1 and r.patient_id = $2 and r.from_capture
+                                            and (r.created_at at time zone 'Asia/Tashkent')::date = ($3::timestamptz at time zone 'Asia/Tashkent')::date
+                                            and not exists (select 1 from capture_sessions s where s.record_id = r.id)
+                                            and exists (select 1 from record_files f where f.record_id = r.id and f.agent_id = $4)
+                                          order by r.created_at desc limit 1`, [a.org_id, patientId, taken, a.id]))?.id ?? null;
+        }
+        if (!recordId) {
+          recordId = await newCaptureRecord(c, { org: a.org_id, branch: a.branch_id, patient: patientId, doctor: by, at: taken });
+          if (sessionId) await c.query('update capture_sessions set record_id = $2 where id = $1', [sessionId, recordId]);
+        }
+        await c.query(`insert into record_files (org_id, record_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, taken_at, sha256, agent_id)
+                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`, [a.org_id, recordId, patientId, kind, rel, origName, mime, size, by, taken, hash, a.id]);
+        await syncCaptureRecord(c, recordId);
         if (sessionId) await c.query('update capture_sessions set last_file_at = greatest(coalesce(last_file_at, $2), $2) where id = $1', [sessionId, taken]);
         const p = await one<any>(c, 'select full_name from patients where id = $1', [patientId]);
         return { status: 'patient', patient_name: p?.full_name ?? null };
       });
+      // Kichik nusxa darhol (fonda) yasaladi — ro'yxat ochilganda tayyor bo'ladi.
+      if (res.status !== 'duplicate' && thumbable(mime)) void ensureThumb(rel, abs);
+      return res;
     } catch (e) { drop(); throw e; }
+  });
+
+  // Skaner fayli (ZIP, 50 MB gacha): bot kanalga va tanlangan xodimlarga Telegram orqali yuboradi.
+  // Kanalga yuborib bo'lmasa — xato (agent qayta urinadi); xodimlarga — imkon qadar.
+  app.post('/api/agent/scan', async (req, reply) => {
+    const a = await requireAgent(req);
+    if (!tgEnabled()) { await req.file().then((p) => p?.file.resume()).catch(() => {}); throw bad('Telegram bot sozlanmagan'); }
+    const part = await req.file({ limits: { fileSize: SCAN_MAX } });
+    if (!part) throw bad('Fayl yo‘q');
+    const f = (k: string) => { const v = (part.fields[k] as any)?.value; return typeof v === 'string' && v ? v : null; };
+    const name = path.basename(f('name') ?? part.filename ?? 'skaner.zip').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150) || 'skaner.zip';
+    if (!/\.zip$/i.test(name)) { part.file.resume(); throw bad('Faqat ZIP fayl'); }
+    const o = await one<any>(pool, `select o.name, o.scan_chat_id chat,
+                                           coalesce((select array_agg(c.telegram_chat_id) from counterparties c where c.id = any(o.scan_staff) and c.org_id = o.id and c.telegram_chat_id is not null), '{}') staff
+                                      from orgs o where o.id = $1`, [a.org_id]);
+    if (!o.chat && !o.staff.length) { part.file.resume(); throw bad('Skaner fayllari kimga borishi sozlanmagan (Sozlamalar → Rasm agenti)'); }
+
+    const dir = path.join(config.filesDir, a.org_id, 'scans');
+    fs.mkdirSync(dir, { recursive: true });
+    const abs = path.join(dir, `${crypto.randomUUID()}.zip`);
+    try {
+      await pipeline(part.file, fs.createWriteStream(abs));
+      if (part.file.truncated) throw bad(`Fayl ${SCAN_MAX / 1024 / 1024} MB dan katta`);
+      const size = fs.statSync(abs).size;
+      const br = await one<any>(pool, 'select name from branches where id = $1', [a.branch_id]);
+      const label = f('label')?.slice(0, 200);
+      const caption = `🗂 Skaner fayli: ${name}${label ? `\n${label}` : ''}\n${br?.name ?? ''} · ${a.name} · ${new Date().toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' })}`;
+      const targets: string[] = [...(o.chat ? [String(o.chat)] : []), ...o.staff.map(String)];
+      const blob = await fs.openAsBlob(abs, { type: 'application/zip' });
+      // Birinchi manzilga fayl yuklanadi, qolganlariga — Telegramdagi nusxa (file_id) qayta yuboriladi.
+      let fileId: string | null = null;
+      let sent = 0;
+      let err: string | null = null;
+      for (const [i, chat] of targets.entries()) {
+        try {
+          if (fileId) await tg('sendDocument', { chat_id: chat, document: fileId, caption });
+          else fileId = await sendDocument(chat, name, blob, caption);
+          sent++;
+        } catch (e: any) {
+          err = String(e?.message ?? e).slice(0, 300);
+          req.log.error(e, 'skaner fayli');
+          if (i === 0 && o.chat) break;   // kanalga ketmadi — agent qayta yuboradi
+        }
+      }
+      await pool.query('insert into capture_scans (org_id, agent_id, name, size_bytes, sent_to, error) values ($1, $2, $3, $4, $5, $6)', [a.org_id, a.id, name, size, sent, sent ? null : err]);
+      if (!sent) return reply.code(502).send({ error: 'Telegramga yuborib bo‘lmadi, keyinroq qayta urinadi', detail: err });
+      return { ok: true, sent_to: sent };
+    } finally {
+      fs.rmSync(abs, { force: true });
+    }
   });
 
   // ======================= Dastur: sessiya =======================
@@ -225,41 +314,52 @@ export async function captureRoutes(app: FastifyInstance) {
     });
   });
 
-  app.get<{ Params: { id: string } }>('/api/capture/inbox/:id/file', async (req, reply) => {
+  // ?thumb=1 — 480px kichik nusxa (ro'yxat uchun); asl fayl faqat kattalashtirilganda.
+  app.get<{ Params: { id: string }; Querystring: { thumb?: string } }>('/api/capture/inbox/:id/file', async (req, reply) => {
     const m = requireMember(req);
     if (!can(m, 'patients.view')) throw forbidden();
     const r = await one<any>(pool, 'select storage_path, mime, name, branch_id from capture_inbox where id = $1 and org_id = $2', [req.params.id, m.org_id]);
     if (!r || !m.branch_ids.includes(r.branch_id)) throw notFound();
-    const abs = path.join(config.filesDir, r.storage_path);
-    if (!abs.startsWith(config.filesDir + path.sep) || !fs.existsSync(abs)) throw notFound('Fayl serverda topilmadi');
-    reply.header('content-type', r.mime || 'application/octet-stream');
+    const abs = absIn(r.storage_path);
+    if (!abs || !fs.existsSync(abs)) throw notFound('Fayl serverda topilmadi');
     reply.header('x-content-type-options', 'nosniff');
-    reply.header('cache-control', 'private, max-age=3600');
+    reply.header('cache-control', THUMB_CACHE);
+    if (req.query.thumb && thumbable(r.mime)) {
+      const t = absIn(await ensureThumb(r.storage_path, abs));
+      if (t) { reply.header('content-type', 'image/webp'); return reply.send(fs.createReadStream(t)); }
+    }
+    reply.header('content-type', r.mime || 'application/octet-stream');
     return reply.send(fs.createReadStream(abs));
   });
 
+  // Tanlangan rasmlarni bemorga biriktirish: bitta davolash tarixi yozuvi («Rentgen» / «Foto» / «Rentgen va foto»),
+  // sanasi — eng birinchi rasm olingan vaqt, shifokor — biriktirgan xodim.
   app.post('/api/capture/inbox/assign', async (req) => {
     const b = z.object({ ids: z.array(z.string().uuid()).min(1).max(500), patient_id: z.string().uuid() }).parse(req.body);
     const m = editor(req);
-    const n = await tx(m.user_id, async (c) => {
-      const p = await one(c, 'select 1 from patients where id = $1 and org_id = $2', [b.patient_id, m.org_id]);
+    return tx(m.user_id, async (c) => {
+      const p = await one<any>(c, 'select id, full_name from patients where id = $1 and org_id = $2', [b.patient_id, m.org_id]);
       if (!p) throw notFound('Bemor topilmadi');
       const rows = await many<any>(c, `delete from capture_inbox where id = any($1) and org_id = $2 and branch_id = any($3) returning *`, [b.ids, m.org_id, m.branch_ids]);
+      if (!rows.length) return { ok: true, count: 0, record_id: null };
+      const first = rows.reduce((x, r) => (+new Date(r.taken_at) < +new Date(x.taken_at) ? r : x));
+      const recordId = await newCaptureRecord(c, { org: m.org_id, branch: first.branch_id, patient: p.id, doctor: m.user_id, at: first.taken_at });
       for (const r of rows) {
-        await c.query(`insert into record_files (org_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, taken_at, sha256, agent_id)
-                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-          [m.org_id, b.patient_id, r.kind, r.storage_path, r.name, r.mime, r.size_bytes, m.user_id, r.taken_at, r.sha256, r.agent_id]);
+        const th = absIn(thumbRel(r.storage_path));
+        await c.query(`insert into record_files (org_id, record_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, taken_at, sha256, agent_id, thumb_path)
+                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+          [m.org_id, recordId, p.id, r.kind, r.storage_path, r.name, r.mime, r.size_bytes, m.user_id, r.taken_at, r.sha256, r.agent_id, th && fs.existsSync(th) ? thumbRel(r.storage_path) : null]);
       }
-      return rows.length;
+      await syncCaptureRecord(c, recordId);
+      return { ok: true, count: rows.length, record_id: recordId };
     });
-    return { ok: true, count: n };
   });
 
   app.post('/api/capture/inbox/delete', async (req) => {
     const b = z.object({ ids: z.array(z.string().uuid()).min(1).max(500) }).parse(req.body);
     const m = editor(req);
     const rows = await tx(m.user_id, (c) => many<any>(c, 'delete from capture_inbox where id = any($1) and org_id = $2 and branch_id = any($3) returning storage_path', [b.ids, m.org_id, m.branch_ids]));
-    for (const r of rows) fs.rmSync(path.join(config.filesDir, r.storage_path), { force: true });
+    for (const r of rows) for (const p of [r.storage_path, thumbRel(r.storage_path)]) fs.rmSync(path.join(config.filesDir, p), { force: true });
     return { ok: true, count: rows.length };
   });
 
@@ -290,6 +390,39 @@ export async function captureRoutes(app: FastifyInstance) {
     const r = await one(pool, `update capture_agents set pair_code = $3, pair_expires = now() + interval '1 day' where id = $1 and org_id = $2 returning id, pair_code`, [req.params.id, m.org_id, code]);
     if (!r) throw notFound();
     return r;
+  });
+
+  // Skaner fayllari kimga boradi: Telegram kanal (/skaner <kod>) va tanlangan xodimlar.
+  app.get('/api/capture/scan-settings', async (req) => {
+    const m = admin(req);
+    const o = await one<any>(pool, 'select scan_chat_id chat, scan_link_code code, scan_staff staff from orgs where id = $1', [m.org_id]);
+    const people = await many(pool, `select id, name, type, telegram_name from counterparties
+                                      where org_id = $1 and telegram_chat_id is not null and not coalesce(archived, false) order by name`, [m.org_id]);
+    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
+                                      where s.org_id = $1 order by s.created_at desc limit 5`, [m.org_id]);
+    return { bot: tgEnabled(), linked: !!o?.chat, code: o?.code ?? null, staff: o?.staff ?? [], people, recent };
+  });
+
+  app.post('/api/capture/scan-link', async (req) => {
+    const m = admin(req);
+    if (!tgEnabled()) throw bad('Telegram bot sozlanmagan');
+    const code = crypto.randomBytes(6).toString('hex');
+    await pool.query('update orgs set scan_link_code = $2 where id = $1', [m.org_id, code]);
+    return { code };
+  });
+
+  app.delete('/api/capture/scan-link', async (req) => {
+    const m = admin(req);
+    await pool.query('update orgs set scan_chat_id = null, scan_link_code = null where id = $1', [m.org_id]);
+    return { ok: true };
+  });
+
+  app.patch('/api/capture/scan-settings', async (req) => {
+    const m = admin(req);
+    const b = z.object({ staff: z.array(z.string().uuid()).max(5) }).parse(req.body);
+    const ok = await many<any>(pool, 'select id from counterparties where id = any($1) and org_id = $2', [b.staff, m.org_id]);
+    await pool.query('update orgs set scan_staff = $2 where id = $1', [m.org_id, ok.map((r) => r.id)]);
+    return { ok: true };
   });
 
   app.delete<{ Params: { id: string } }>('/api/capture/agents/:id', async (req) => {

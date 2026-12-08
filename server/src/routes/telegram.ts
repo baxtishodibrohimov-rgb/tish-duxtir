@@ -27,14 +27,15 @@ export async function tg<T = any>(method: string, body: Record<string, unknown>)
   return j.result as T;
 }
 
-export async function sendDocument(chatId: number | string, filename: string, bytes: Uint8Array, caption?: string) {
+export async function sendDocument(chatId: number | string, filename: string, bytes: Uint8Array | Blob, caption?: string): Promise<string | null> {
   const fd = new FormData();
   fd.set('chat_id', String(chatId));
   if (caption) fd.set('caption', caption.slice(0, 1000));
-  fd.set('document', new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
+  fd.set('document', bytes instanceof Blob ? bytes : new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), filename);
   const r = await fetch(`${API()}/sendDocument`, { method: 'POST', body: fd });
   const j: any = await r.json().catch(() => ({}));
   if (!j.ok) throw new Error(`Telegram sendDocument: ${j.description ?? r.status}`);
+  return j.result?.document?.file_id ?? null;
 }
 
 const som = (n: number) => `${Math.round(n).toLocaleString('ru-RU').replace(/ /g, ' ')} so‘m`;
@@ -230,6 +231,16 @@ export async function telegramRoutes(app: FastifyInstance) {
         await tg('sendMessage', { chat_id: cpost.chat.id, text: org ? `✅ Bu kanal «${org.name}» rasmlar arxivi sifatida ulandi. Har kecha kunlik rasmlar shu yerga yuboriladi.` : 'Kod noto‘g‘ri. Dasturda Sozlamalar → Klinika → Rasmlar arxivi bo‘limidan yangi kod oling.' });
         if (org) await tg('deleteMessage', { chat_id: cpost.chat.id, message_id: cpost.message_id }).catch(() => {});
       } catch (e) { req.log.error(e, 'arxiv kanali'); }
+      return { ok: true };
+    }
+    // Skaner fayllari kanali: kanalga "/skaner <kod>" (Sozlamalar → Rasm agenti).
+    if (cpost?.chat?.id && typeof cpost.text === 'string' && cpost.text.trim().startsWith('/skaner')) {
+      const code = cpost.text.trim().split(/\s+/)[1] ?? '';
+      try {
+        const org = code ? await one<any>(pool, `update orgs set scan_chat_id = $2, scan_link_code = null where scan_link_code = $1 returning name`, [code, cpost.chat.id]) : null;
+        await tg('sendMessage', { chat_id: cpost.chat.id, text: org ? `✅ Bu kanal «${org.name}» skaner fayllari uchun ulandi.` : 'Kod noto‘g‘ri. Dasturda Sozlamalar → Rasm agenti bo‘limidan yangi kod oling.' });
+        if (org) await tg('deleteMessage', { chat_id: cpost.chat.id, message_id: cpost.message_id }).catch(() => {});
+      } catch (e) { req.log.error(e, 'skaner kanali'); }
       return { ok: true };
     }
     const mm = msg.success ? msg.data.message : undefined;

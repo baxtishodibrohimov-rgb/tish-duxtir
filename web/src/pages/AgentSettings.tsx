@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Camera, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Camera, FolderArchive, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -30,7 +30,7 @@ export function AgentSettings() {
         <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><Camera size={18} className="text-primary" />Rentgen va foto avtomatik bemor kartasiga</h2>
         <p className="m-0 text-sub">Rentgen datchigi va fotoapparat ulangan kompyuterga <b>Tish Duxtir agenti</b> o‘rnatiladi. Agent rentgen va foto papkalarini
           kuzatadi va yangi rasmlarni Tish Duxtir'ga yuboradi. Hamma rasm tepadagi <b>bulutcha</b>ga («Kelgan rasmlar») tushadi,
-          u yerdan shifokor bemorga biriktiradi va rasm bemorning «Hujjatlar» bo‘limida paydo bo‘ladi.</p>
+          u yerdan shifokor bemorga biriktiradi va rasm bemorning <b>davolash tarixi</b>ga «Rentgen» / «Foto» yozuvi bo‘lib tushadi.</p>
         <ol className="m-0 flex list-decimal flex-col gap-1 pl-5">
           <li>Quyida agent qo‘shing — 6 xonali kod chiqadi (1 kun amal qiladi).</li>
           <li>Rentgen/kamera kompyuteridagi agent dasturida shu kodni kiriting. Agent alohida o‘rnatiladi.</li>
@@ -66,8 +66,75 @@ export function AgentSettings() {
           <Button type="submit" variant="primary" disabled={!name.trim()} loading={add.isPending}><Plus size={15} /> Agent qo‘shish</Button>
         </form>
       </Card>
+      <ScanSettings />
       <Confirm open={!!del} danger yes="O‘chirish" loading={remove.isPending} onNo={() => setDel(null)} onYes={() => del && remove.mutate(del.id)}
         text={`«${del?.name}» agenti o‘chirilsinmi? U kompyuterdan rasm yubora olmay qoladi (yuborilgan rasmlar o‘chmaydi).`} />
     </div>
+  );
+}
+
+interface ScanCfg {
+  bot: boolean; linked: boolean; code: string | null; staff: string[];
+  people: { id: string; name: string; type: string; telegram_name: string | null }[];
+  recent: { name: string; size_bytes: number; sent_to: number; error: string | null; created_at: string; agent: string | null }[];
+}
+const TYPE: Record<string, string> = { doctor: 'shifokor', assistant: 'hamshira', technician: 'texnik', lab: 'laboratoriya', supplier: 'yetkazuvchi', other: '' };
+
+/** Skaner (ZIP) fayllari: agent yuboradi, bot Telegram kanalga va tanlangan xodimlarga jo'natadi. */
+function ScanSettings() {
+  const q = useQuery({ queryKey: ['capture', 'scan'], queryFn: () => http.get<ScanCfg>('/api/capture/scan-settings') });
+  const link = useAction(() => http.post('/api/capture/scan-link'), { onDone: () => void q.refetch() });
+  const unlink = useAction(() => http.del('/api/capture/scan-link'), { success: 'Kanal uzildi', onDone: () => void q.refetch() });
+  const save = useAction((staff: string[]) => http.patch('/api/capture/scan-settings', { staff }), { onDone: () => void q.refetch() });
+  const s = q.data;
+  if (!s) return null;
+  const toggle = (id: string) => save.mutate(s.staff.includes(id) ? s.staff.filter((x) => x !== id) : [...s.staff, id]);
+  return (
+    <Card className="flex flex-col gap-3 p-5 text-sm">
+      <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><FolderArchive size={18} className="text-primary" />Skaner fayllari kimga boradi</h2>
+      <p className="m-0 text-sub">Agent skanerdan chiqqan ZIP faylni (50 MB gacha) Tish Duxtir'ga yuboradi, bot uni Telegram kanalga va quyida belgilangan xodimlarga jo‘natadi.</p>
+      {!s.bot && <div className="rounded-lg bg-warn/10 px-3 py-2 text-warn">Serverda Telegram bot sozlanmagan.</div>}
+
+      <div className="flex flex-col gap-1.5">
+        <b>1. Telegram kanal</b>
+        {s.linked ? (
+          <span className="flex flex-wrap items-center gap-2"><span className="text-ok">✓ Kanal ulangan</span>
+            <Button size="sm" variant="ghost" onClick={() => unlink.mutate(undefined)} loading={unlink.isPending}>Uzish</Button></span>
+        ) : s.code ? (
+          <span className="flex flex-col gap-1 text-sub">
+            <span>Botni kanalga <b>administrator</b> qilib qo‘shing, keyin kanalga shu xabarni yozing:</span>
+            <code className="w-fit rounded bg-muted px-2 py-1 text-[13px] text-fg">/skaner {s.code}</code>
+            <Button size="sm" className="w-fit" onClick={() => void q.refetch()}>Tekshirish</Button>
+          </span>
+        ) : <Button size="sm" className="w-fit" disabled={!s.bot} onClick={() => link.mutate(undefined)} loading={link.isPending}><Send size={14} /> Kanalni ulash</Button>}
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <b>2. Xodimlar (Telegrami ulanganlar)</b>
+        {s.people.length === 0 && <span className="text-sub">Telegrami ulangan xodim yo‘q. Kassa → kontragent kartasida «Telegramni ulash» orqali ulanadi.</span>}
+        <div className="flex flex-wrap gap-2">
+          {s.people.map((p) => {
+            const on = s.staff.includes(p.id);
+            return (
+              <button key={p.id} type="button" onClick={() => toggle(p.id)} disabled={save.isPending || (!on && s.staff.length >= 5)} aria-pressed={on}
+                className={cx('flex items-center gap-2 rounded-lg border px-3 py-1.5 text-left disabled:opacity-60', on ? 'border-primary bg-primary/10 text-primary' : 'border-line bg-white')}>
+                <span className={cx('grid h-4 w-4 place-items-center rounded border text-[11px]', on ? 'border-primary bg-primary text-white' : 'border-line')}>{on && '✓'}</span>
+                <span>{p.name}{TYPE[p.type] && <span className="text-sub"> · {TYPE[p.type]}</span>}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {s.recent.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <b>Oxirgi skaner fayllari</b>
+          {s.recent.map((r, i) => (
+            <span key={i} className="text-xs text-sub">{dmyhm(r.created_at)} · {r.name} · {(r.size_bytes / 1048576).toFixed(1)} MB · {r.agent ?? '—'} ·{' '}
+              {r.sent_to > 0 ? <span className="text-ok">{r.sent_to} ta manzilga ketdi</span> : <span className="text-bad">ketmadi{r.error ? `: ${r.error}` : ''}</span>}</span>
+          ))}
+        </div>
+      )}
+    </Card>
   );
 }

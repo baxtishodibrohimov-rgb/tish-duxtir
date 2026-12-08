@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Camera, Check, ChevronRight, Images, Trash2, UserCheck } from 'lucide-react';
+import { ArrowLeft, Camera, Check, ChevronRight, Images, Trash2, UserCheck, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
 import { dmy, hm, isoDate } from '@/lib/format';
 import { useQueryParam, useTitle } from '@/lib/router';
-import type { Patient } from '@/lib/types';
 import { PatientPicker } from '@/components/PatientPicker';
 import { ToothIcon } from '@/pages/Settings';
 import { Button, Card, Confirm, Empty, Modal, PageLoader, cx } from '@/components/ui';
@@ -107,16 +106,18 @@ function SourceCard({ icon, title, sub, line, last, onClick }: { icon: React.Rea
   );
 }
 
+/** Rasm doim tiniq; tanlangani — ko'k ramka va belgi. Ro'yxatda faqat kichik nusxa (?thumb=1) yuklanadi. */
 function Thumb({ i, selected, onToggle, onOpen, big }: { i: Item; selected: boolean; onToggle: () => void; onOpen: () => void; big?: boolean }) {
   return (
-    <div className={cx('relative overflow-hidden rounded-lg border-2 bg-muted', selected ? 'border-primary' : 'border-transparent opacity-50', big && 'w-full')}>
+    <div className={cx('relative overflow-hidden rounded-lg border-[3px] bg-muted transition-colors', selected ? 'border-primary' : 'border-transparent', big && 'w-full')}>
       <button type="button" onClick={onOpen} className="block w-full" aria-label="Kattalashtirish">
-        {i.mime?.startsWith('image/') ? <img src={`/api/capture/inbox/${i.id}/file`} alt="" loading="lazy" className="aspect-square w-full object-cover" />
+        {i.mime?.startsWith('image/') ? <img src={`/api/capture/inbox/${i.id}/file?thumb=1`} alt="" loading="lazy" decoding="async" className="aspect-square w-full object-cover" />
           : <span className="grid aspect-square place-items-center text-xs text-sub">DICOM</span>}
       </button>
-      <label className="absolute top-1 left-1 grid h-6 w-6 cursor-pointer place-items-center rounded bg-white/90 shadow">
-        <input type="checkbox" checked={selected} onChange={onToggle} aria-label="Tanlash" />
-      </label>
+      <button type="button" onClick={onToggle} role="checkbox" aria-checked={selected} aria-label="Tanlash"
+        className={cx('absolute top-1 left-1 grid h-6 w-6 place-items-center rounded-md border-2 shadow', selected ? 'border-primary bg-primary text-white' : 'border-white bg-black/25 text-transparent hover:bg-black/40')}>
+        <Check size={15} strokeWidth={3} />
+      </button>
       <span className="absolute right-1 bottom-1 rounded bg-black/60 px-1 text-[11px] text-white">{hm(i.taken_at)}</span>
     </div>
   );
@@ -125,32 +126,46 @@ function Thumb({ i, selected, onToggle, onOpen, big }: { i: Item; selected: bool
 function Viewer({ i, onClose }: { i: Item; onClose: () => void }) {
   return (
     <Modal open onClose={onClose} title={`${isHandy(i) ? 'Rentgen' : 'Foto'} · ${dmy(i.taken_at)} ${hm(i.taken_at)}${handyName(i) ? ` · ${handyName(i)}` : ''}`} width={1000}>
-      <img src={`/api/capture/inbox/${i.id}/file`} alt="" className="max-h-[75vh] w-full object-contain" />
+      <div className="relative grid place-items-center">
+        <img src={`/api/capture/inbox/${i.id}/file?thumb=1`} alt="" aria-hidden className="absolute max-h-[75vh] w-full object-contain blur-[1px]" />
+        <img src={`/api/capture/inbox/${i.id}/file`} alt="" className="relative max-h-[75vh] w-full object-contain" />
+      </div>
     </Modal>
   );
 }
 
-/** Biriktirish paneli: takliflar, bemor qidirish, o'chirish. */
+/** Biriktirish: «Bemorga biriktirish» → bemor qidirish → tasdiqlash → davolash tarixiga yoziladi. Takliflar — tezkor tanlov. */
 function AssignBar({ ids, sugs, onDone, compact }: { ids: string[]; sugs: Sug[]; onDone: () => void; compact?: boolean }) {
-  const [other, setOther] = useState<Patient | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [target, setTarget] = useState<{ id: string; name: string } | null>(null);
   const [del, setDel] = useState(false);
   const assign = useAction((pid: string) => http.post<{ count: number }>('/api/capture/inbox/assign', { ids, patient_id: pid }),
-    { onDone: (r) => { toast.success(`${r.count} ta rasm biriktirildi`); setOther(null); onDone(); } });
+    { onDone: (r) => { toast.success(`${r.count} ta rasm «${target?.name ?? ''}» davolash tarixiga yozildi`); setTarget(null); onDone(); } });
   const remove = useAction(() => http.post('/api/capture/inbox/delete', { ids }), { onDone: () => { setDel(false); onDone(); } });
   return (
     <div className={cx('flex flex-wrap items-center gap-2', compact && 'flex-col items-stretch')}>
       {sugs.map((s, k) => (
-        <Button key={s.id} variant={k === 0 ? 'primary' : 'soft'} disabled={!ids.length} loading={assign.isPending && assign.variables === s.id}
-          onClick={() => assign.mutate(s.id)} title={`Taklif ${s.why}`} className="!justify-start">
+        <Button key={s.id} variant={k === 0 ? 'soft' : 'outline'} disabled={!ids.length}
+          onClick={() => setTarget({ id: s.id, name: s.name || 'Ismsiz' })} title={`Taklif ${s.why}`} className="!justify-start">
           <UserCheck size={16} /> <span className="truncate">{s.name || 'Ismsiz'}{s.card ? ` №${s.card}` : ''}</span>
           <span className="text-[11px] font-normal opacity-75">{s.why}</span>
         </Button>
       ))}
-      <div className={cx('flex items-center gap-2', compact ? 'w-full' : 'min-w-[260px] flex-1')}>
-        <div className="min-w-0 flex-1"><PatientPicker value={other} onChange={setOther} /></div>
-        {other && <Button variant="primary" disabled={!ids.length} loading={assign.isPending && assign.variables === other.id} onClick={() => assign.mutate(other.id)}>Biriktirish</Button>}
-      </div>
+      <Button variant="primary" disabled={!ids.length} onClick={() => setPicking(true)} className={compact ? '' : 'min-w-[200px]'}>
+        <UserPlus size={16} /> Bemorga biriktirish{ids.length ? ` (${ids.length})` : ''}
+      </Button>
+      {!compact && <span className="flex-1" />}
       <Button variant="danger" disabled={!ids.length} onClick={() => setDel(true)} className={compact ? 'self-end' : ''}><Trash2 size={15} /> O‘chirish</Button>
+
+      {picking && (
+        <Modal open onClose={() => setPicking(false)} title={`${ids.length} ta rasm — qaysi bemorga?`} width={520}>
+          <div className="min-h-[320px]">
+            <PatientPicker value={null} autoFocus onChange={(p) => { if (p) { setPicking(false); setTarget({ id: p.id, name: p.full_name }); } }} />
+          </div>
+        </Modal>
+      )}
+      <Confirm open={!!target} yes="Ha, yozilsin" loading={assign.isPending} onNo={() => setTarget(null)} onYes={() => target && assign.mutate(target.id)}
+        text={<><b>{ids.length} ta rasm</b> <b>{target?.name}</b> davolash tarixiga yozilsinmi?</>} />
       <Confirm open={del} danger text={`Tanlangan ${ids.length} ta rasm o‘chirilsinmi? Qaytarib bo‘lmaydi.`} yes="O‘chirish" loading={remove.isPending}
         onYes={() => remove.mutate(undefined)} onNo={() => setDel(false)} />
     </div>

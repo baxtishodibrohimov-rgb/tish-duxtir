@@ -9,7 +9,8 @@ import { can } from '../perms.js';
 import { config } from '../config.js';
 import { bad, forbidden, notFound } from '../errors.js';
 import { Readable } from 'node:stream';
-import { fetchFromTelegram } from '../archive.js';
+import { fetchFromTelegram, TG_DOWNLOAD_MAX } from '../archive.js';
+import { ensureThumb, thumbRel, thumbable, THUMB_CACHE } from '../thumb.js';
 
 const ALLOWED = /^(image\/(jpeg|png|webp|gif|heic)|audio\/(webm|ogg|mpeg|mp4|wav|x-m4a)|application\/pdf|application\/dicom)$/;
 
@@ -46,7 +47,7 @@ export async function fileRoutes(app: FastifyInstance) {
           const k = await one(c, 'select 1 from record_comments where id = $1 and record_id = $2', [commentId, recordId]);
           if (!k) throw bad('Izoh topilmadi');
         }
-        const thumb = null;   // kichik nusxa saqlanmaydi — arxivdagi rasm o'rnida "Rasm" kartochkasi ko'rsatiladi
+        const thumb = null;   // kichik nusxa birinchi ?thumb=1 so'rovida yasaladi
         return one(c, `insert into record_files (org_id, record_id, comment_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, thumb_path)
                        values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *`,
           [m.org_id, recordId, commentId, p.id, kind, rel, part.filename?.slice(0, 200) ?? null, part.mimetype, size, m.user_id, thumb]);
@@ -108,22 +109,29 @@ export async function fileRoutes(app: FastifyInstance) {
     const safe = (rel: string | null) => { if (!rel) return null; const a = path.join(config.filesDir, rel); return a.startsWith(config.filesDir + path.sep) && fs.existsSync(a) ? a : null; };
     reply.header('x-content-type-options', 'nosniff');
     reply.header('content-disposition', `${req.query.download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(f.name || 'fayl')}`);
-    const th = req.query.thumb ? safe(f.thumb_path) : null;
-    if (th) {
-      reply.header('content-type', 'image/webp');
-      reply.header('cache-control', 'private, max-age=604800');
-      return reply.send(fs.createReadStream(th));
+    const abs = safe(f.storage_path);
+    if (req.query.thumb && thumbable(f.mime)) {
+      // Kichik nusxa: diskda bo'lmasa asl fayldan (yoki Telegram arxivdan) bir marta yasaladi.
+      let th = safe(f.thumb_path) ?? safe(thumbRel(f.storage_path));
+      if (!th && (abs || (f.tg_file_id && Number(f.size_bytes ?? 0) <= TG_DOWNLOAD_MAX))) {
+        const rel = await ensureThumb(f.storage_path, abs ?? (async () => Buffer.from(await (await fetchFromTelegram(f.tg_file_id)).arrayBuffer())));
+        if (rel) { th = safe(rel); await pool.query('update record_files set thumb_path = $2 where id = $1', [f.id, rel]).catch(() => {}); }
+      }
+      if (th) {
+        reply.header('content-type', 'image/webp');
+        reply.header('cache-control', THUMB_CACHE);
+        return reply.send(fs.createReadStream(th));
+      }
     }
     reply.header('content-type', f.mime || 'application/octet-stream');
-    const abs = safe(f.storage_path);
     if (abs) {
-      reply.header('cache-control', 'private, max-age=3600');
+      reply.header('cache-control', THUMB_CACHE);   // fayl id bo'yicha hech qachon o'zgarmaydi
       return reply.send(fs.createReadStream(abs));
     }
     if (!f.tg_file_id) throw notFound('Fayl serverda topilmadi');
     try {
       const r = await fetchFromTelegram(f.tg_file_id);
-      reply.header('cache-control', 'private, max-age=86400');
+      reply.header('cache-control', THUMB_CACHE);
       return reply.send(Readable.fromWeb(r.body as any));
     } catch (e) {
       req.log.error(e, 'Telegramdan fayl');
@@ -137,7 +145,7 @@ export async function fileRoutes(app: FastifyInstance) {
     const f = await tx(m.user_id, (c) => one<any>(c, 'delete from record_files where id = $1 and org_id = $2 returning storage_path, thumb_path', [req.params.id, m.org_id]));
     if (!f) throw notFound();
     fs.rmSync(path.join(config.filesDir, f.storage_path), { force: true });
-    if (f.thumb_path) fs.rmSync(path.join(config.filesDir, f.thumb_path), { force: true });
+    for (const t of [f.thumb_path, thumbRel(f.storage_path)]) if (t) fs.rmSync(path.join(config.filesDir, t), { force: true });
     return { ok: true };
   });
 }
