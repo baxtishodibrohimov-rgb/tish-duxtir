@@ -90,9 +90,13 @@ export async function captureRoutes(app: FastifyInstance) {
 
   app.get('/api/agent/status', async (req) => {
     const a = await requireAgent(req);
-    const info = await one<any>(pool, 'select o.name org, br.name branch from orgs o join branches br on br.id = $2 where o.id = $1', [a.org_id, a.branch_id]);
+    const info = await one<any>(pool, `select o.name org, br.name branch,
+                                              o.scan_chat_id is not null or exists (select 1 from counterparties c where c.id = any(o.scan_staff) and c.telegram_chat_id is not null) scan_ready
+                                         from orgs o join branches br on br.id = $2 where o.id = $1`, [a.org_id, a.branch_id]);
     const s = await activeSession(a.branch_id);
     return { agent: a.name, org: info?.org, branch: info?.branch, server_time: new Date().toISOString(),
+      // Skaner ZIP: yuborish sozlanganmi va eng katta hajm (MB)
+      scan_ready: tgEnabled() && !!info?.scan_ready, scan_max_mb: Math.round(TG_UPLOAD_MAX / 1024 / 1024),
       session: s ? { patient_id: s.patient_id, patient_name: s.patient_name, card_number: s.card_number, started_at: s.started_at, xray: s.xray, photo: s.photo } : null };
   });
 
