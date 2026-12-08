@@ -120,6 +120,7 @@ export async function notifyPayout(moveId: string) {
 
 /** Foydalanuvchi qaysi klinikalarning 3D rentgen guruhida a'zo (10 daqiqa kesh). */
 const memberCache = new Map<string, { at: number; orgs: string[] }>();
+const rejectedAt = new Map<number, number>();
 async function cbctOrgsOf(userId: number) {
   const k = String(userId);
   const c = memberCache.get(k);
@@ -129,7 +130,8 @@ async function cbctOrgsOf(userId: number) {
     const st = await tg<any>('getChatMember', { chat_id: o.chat, user_id: userId }).then((r) => r?.status).catch(() => null);
     if (st && ['creator', 'administrator', 'member', 'restricted'].includes(st)) out.push(o.id);
   }
-  memberCache.set(k, { at: Date.now(), orgs: out });
+  // Faqat a'zolik tasdiqlansa eslab qolinadi: guruh endi ulangan bo'lsa ham keyingi xabar qayta tekshiriladi.
+  if (out.length) memberCache.set(k, { at: Date.now(), orgs: out });
   return out;
 }
 
@@ -250,8 +252,9 @@ export async function telegramRoutes(app: FastifyInstance) {
           if (added && (gm.document || gm.video)) await tg('setMessageReaction', { chat_id: gm.chat.id, message_id: gm.message_id, reaction: [{ type: 'emoji', emoji: '👌' }] }).catch(() => {});
           return { ok: true };
         }
-        if (gm.document || gm.video) {
-          await tg('sendMessage', { chat_id: gm.chat.id, reply_markup: NO_KB, text: 'Fayl qabul qilinmadi: siz 3D rentgen guruhi a’zosi emassiz.' }).catch(() => {});
+        if ((gm.document || gm.video) && Date.now() - (rejectedAt.get(gm.from.id) ?? 0) > 2 * 60_000) {
+          rejectedAt.set(gm.from.id, Date.now());
+          await tg('sendMessage', { chat_id: gm.chat.id, reply_markup: NO_KB, text: 'Fayllar qabul qilinmadi: 3D rentgen guruhi dasturga ulanmagan yoki siz guruh a’zosi emassiz. Guruh ulangach fayllarni qayta forward qiling.' }).catch(() => {});
           return { ok: true };
         }
       } catch (e) { req.log.error(e, '3D rentgen forward'); return { ok: true }; }
