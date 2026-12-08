@@ -30,6 +30,6 @@
 	}
 
 	request_body {
-		max_size 60MB
+		max_size 2100MB
 	}
 }

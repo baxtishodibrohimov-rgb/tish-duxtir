@@ -14,9 +14,10 @@ import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { config } from '../config.js';
 import { HttpError, bad, forbidden, notFound } from '../errors.js';
-import { enabled as tgEnabled, sendDocument, tg } from './telegram.js';
+import { enabled as tgEnabled } from './telegram.js';
+import { TG_UPLOAD_MAX } from '../archive.js';
+import { processScans } from '../scans.js';
 
-const SCAN_MAX = 50 * 1024 * 1024;
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.dcm': 'application/dicom' };
 
@@ -187,54 +188,35 @@ export async function captureRoutes(app: FastifyInstance) {
     } catch (e) { drop(); throw e; }
   });
 
-  // Skaner fayli (ZIP, 50 MB gacha): bot kanalga va tanlangan xodimlarga Telegram orqali yuboradi.
-  // Kanalga yuborib bo'lmasa — xato (agent qayta urinadi); xodimlarga — imkon qadar.
-  app.post('/api/agent/scan', async (req, reply) => {
+  // Skaner fayli (ZIP): serverga saqlanadi va navbatga qo'yiladi; bot fonda kanalga va tanlangan xodimlarga yuboradi.
+  // Chegara: Telegram'ning umumiy serverida 50 MB, o'zimizning Bot API serverda 2 GB.
+  app.post('/api/agent/scan', async (req) => {
     const a = await requireAgent(req);
+    const max = TG_UPLOAD_MAX;
     if (!tgEnabled()) { await req.file().then((p) => p?.file.resume()).catch(() => {}); throw bad('Telegram bot sozlanmagan'); }
-    const part = await req.file({ limits: { fileSize: SCAN_MAX } });
+    const part = await req.file({ limits: { fileSize: max } });
     if (!part) throw bad('Fayl yo‘q');
     const f = (k: string) => { const v = (part.fields[k] as any)?.value; return typeof v === 'string' && v ? v : null; };
     const name = path.basename(f('name') ?? part.filename ?? 'skaner.zip').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150) || 'skaner.zip';
     if (!/\.zip$/i.test(name)) { part.file.resume(); throw bad('Faqat ZIP fayl'); }
-    const o = await one<any>(pool, `select o.name, o.scan_chat_id chat,
-                                           coalesce((select array_agg(c.telegram_chat_id) from counterparties c where c.id = any(o.scan_staff) and c.org_id = o.id and c.telegram_chat_id is not null), '{}') staff
-                                      from orgs o where o.id = $1`, [a.org_id]);
-    if (!o.chat && !o.staff.length) { part.file.resume(); throw bad('Skaner fayllari kimga borishi sozlanmagan (Sozlamalar → Rasm agenti)'); }
+    const o = await one<any>(pool, `select scan_chat_id is not null or exists (select 1 from counterparties c where c.id = any(scan_staff) and c.telegram_chat_id is not null) ok
+                                      from orgs where id = $1`, [a.org_id]);
+    if (!o?.ok) { part.file.resume(); throw bad('Skaner fayllari kimga borishi sozlanmagan (Sozlamalar → Rasm agenti)'); }
 
-    const dir = path.join(config.filesDir, a.org_id, 'scans');
-    fs.mkdirSync(dir, { recursive: true });
-    const abs = path.join(dir, `${crypto.randomUUID()}.zip`);
+    const rel = path.join(a.org_id, 'scans', `${crypto.randomUUID()}.zip`);
+    const abs = path.join(config.filesDir, rel);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
     try {
       await pipeline(part.file, fs.createWriteStream(abs));
-      if (part.file.truncated) throw bad(`Fayl ${SCAN_MAX / 1024 / 1024} MB dan katta`);
+      if (part.file.truncated) throw bad(`Fayl ${Math.round(max / 1024 / 1024)} MB dan katta`);
       const size = fs.statSync(abs).size;
       const br = await one<any>(pool, 'select name from branches where id = $1', [a.branch_id]);
       const label = f('label')?.slice(0, 200);
       const caption = `🗂 Skaner fayli: ${name}${label ? `\n${label}` : ''}\n${br?.name ?? ''} · ${a.name} · ${new Date().toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent' })}`;
-      const targets: string[] = [...(o.chat ? [String(o.chat)] : []), ...o.staff.map(String)];
-      const blob = await fs.openAsBlob(abs, { type: 'application/zip' });
-      // Birinchi manzilga fayl yuklanadi, qolganlariga — Telegramdagi nusxa (file_id) qayta yuboriladi.
-      let fileId: string | null = null;
-      let sent = 0;
-      let err: string | null = null;
-      for (const [i, chat] of targets.entries()) {
-        try {
-          if (fileId) await tg('sendDocument', { chat_id: chat, document: fileId, caption });
-          else fileId = await sendDocument(chat, name, blob, caption);
-          sent++;
-        } catch (e: any) {
-          err = String(e?.message ?? e).slice(0, 300);
-          req.log.error(e, 'skaner fayli');
-          if (i === 0 && o.chat) break;   // kanalga ketmadi — agent qayta yuboradi
-        }
-      }
-      await pool.query('insert into capture_scans (org_id, agent_id, name, size_bytes, sent_to, error) values ($1, $2, $3, $4, $5, $6)', [a.org_id, a.id, name, size, sent, sent ? null : err]);
-      if (!sent) return reply.code(502).send({ error: 'Telegramga yuborib bo‘lmadi, keyinroq qayta urinadi', detail: err });
-      return { ok: true, sent_to: sent };
-    } finally {
-      fs.rmSync(abs, { force: true });
-    }
+      const r = await one<any>(pool, 'insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption) values ($1, $2, $3, $4, $5, $6) returning id', [a.org_id, a.id, name, size, rel, caption]);
+      void processScans(req.log);
+      return { ok: true, queued: true, id: r.id };
+    } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
   });
 
   // ======================= Dastur: sessiya =======================
@@ -398,9 +380,9 @@ export async function captureRoutes(app: FastifyInstance) {
     const o = await one<any>(pool, 'select scan_chat_id chat, scan_link_code code, scan_staff staff from orgs where id = $1', [m.org_id]);
     const people = await many(pool, `select id, name, type, telegram_name from counterparties
                                       where org_id = $1 and telegram_chat_id is not null and not coalesce(archived, false) order by name`, [m.org_id]);
-    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
+    const recent = await many(pool, `select s.name, s.size_bytes, s.sent_to, s.error, s.created_at, s.sent_at is null and s.storage_path is not null pending, a.name agent from capture_scans s left join capture_agents a on a.id = s.agent_id
                                       where s.org_id = $1 order by s.created_at desc limit 5`, [m.org_id]);
-    return { bot: tgEnabled(), linked: !!o?.chat, code: o?.code ?? null, staff: o?.staff ?? [], people, recent };
+    return { bot: tgEnabled(), max_mb: Math.round(TG_UPLOAD_MAX / 1024 / 1024), linked: !!o?.chat, code: o?.code ?? null, staff: o?.staff ?? [], people, recent };
   });
 
   app.post('/api/capture/scan-link', async (req) => {

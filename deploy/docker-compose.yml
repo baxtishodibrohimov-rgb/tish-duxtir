@@ -27,9 +27,24 @@ services:
       FILES_DIR: /data/files
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
+      TELEGRAM_API: ${TELEGRAM_API:-}
       PUBLIC_URL: ${PUBLIC_URL:-https://tishduxtir.com}
     volumes:
       - files:/data/files
+      - tgdata:/var/lib/telegram-bot-api:ro
+
+  # O'zimizning Telegram Bot API server: bot 2 GB gacha fayl yuboradi (umumiy serverda 50 MB).
+  # Yoqish: .env da COMPOSE_PROFILES=tgapi, TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_API=http://tgapi:8081
+  tgapi:
+    image: aiogram/telegram-bot-api:latest
+    profiles: [tgapi]
+    restart: unless-stopped
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:-}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:-}
+      TELEGRAM_LOCAL: "1"
+    volumes:
+      - tgdata:/var/lib/telegram-bot-api
 
   web:
     build: { context: .., target: web }
@@ -68,5 +83,6 @@ services:
 volumes:
   pgdata:
   files:
+  tgdata:
   caddy_data:
   caddy_config:

@@ -20,7 +20,9 @@ export const config = {
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB ?? 25),
   telegramToken: process.env.TELEGRAM_BOT_TOKEN ?? '',
   telegramWebhookSecret: process.env.TELEGRAM_WEBHOOK_SECRET ?? '',
-  telegramApi: (process.env.TELEGRAM_API ?? 'https://api.telegram.org').replace(/\/+$/, ''),   // sinov uchun almashtirsa bo'ladi
+  telegramApi: (process.env.TELEGRAM_API || 'https://api.telegram.org').replace(/\/+$/, ''),   // o'zimizning Bot API server: http://tgapi:8081
+  // O'zimizning Bot API server (--local): bot 2 GB gacha fayl yuboradi va hajm cheklovisiz yuklab oladi.
+  get telegramLocal() { return !/^https:\/\/api\.telegram\.org$/.test(this.telegramApi); },
   // Telegram webhook manzili uchun saytning tashqi manzili.
   publicUrl: (process.env.PUBLIC_URL ?? 'https://tishduxtir.com').replace(/\/+$/, ''),
 };

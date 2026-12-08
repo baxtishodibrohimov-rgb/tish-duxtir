@@ -4,13 +4,16 @@
 //   * Asl fayl kerak bo'lsa — server uni Telegramdan olib beradi (bot 20 MB gacha faylni qaytara oladi).
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { ensureThumb, thumbable } from './thumb.js';
 import { config } from './config.js';
 import { pool, one, many } from './db.js';
 import { API, enabled, tg } from './routes/telegram.js';
 
-export const TG_DOWNLOAD_MAX = 20 * 1024 * 1024;   // bot qaytarib yuklab oladigan chegara
-const TG_UPLOAD_MAX = 50 * 1024 * 1024;     // bot yuboradigan chegara
+// Telegram'ning umumiy serveri: bot 50 MB yuboradi, 20 MB qaytarib oladi. O'zimizning Bot API serverda — 2 GB / cheklovsiz.
+const TG_LOCAL_DIR = '/var/lib/telegram-bot-api';
+export const TG_DOWNLOAD_MAX = config.telegramLocal ? Number.MAX_SAFE_INTEGER : 20 * 1024 * 1024;
+export const TG_UPLOAD_MAX = (config.telegramLocal ? 2000 : 50) * 1024 * 1024;
 
 export const absOf = (rel: string) => {
   const abs = path.join(config.filesDir, rel);
@@ -69,7 +72,7 @@ export async function archiveOrg(orgId: string, allDays = false) {
         let abs: string;
         try { abs = absOf(r.storage_path); } catch { continue; }
         if (!fs.existsSync(abs)) { await pool.query(`update record_files set archive_error = 'Fayl serverda topilmadi' where id = $1`, [r.id]); continue; }
-        if (Number(r.size_bytes) > TG_UPLOAD_MAX) { await pool.query(`update record_files set archive_error = 'Fayl 50 MB dan katta' where id = $1`, [r.id]); continue; }
+        if (Number(r.size_bytes) > TG_UPLOAD_MAX) { await pool.query(`update record_files set archive_error = 'Fayl Telegram chegarasidan katta' where id = $1`, [r.id]); continue; }
         ok.push({ ...r, abs });
       }
       if (!ok.length) continue;
@@ -122,6 +125,12 @@ export async function cleanupOrg(orgId: string) {
 /** Asl faylni Telegramdan olib berish (serverda o'chirilgan bo'lsa). */
 export async function fetchFromTelegram(fileId: string): Promise<Response> {
   const f = await tg<{ file_path: string }>('getFile', { file_id: fileId });
+  // O'zimizning Bot API server (--local) faylni o'z diskiga yuklab, to'liq yo'lini qaytaradi (umumiy volume orqali o'qiladi).
+  if (f.file_path.startsWith('/')) {
+    const lp = path.resolve(f.file_path);
+    if (!lp.startsWith(TG_LOCAL_DIR + '/') || !fs.existsSync(lp)) throw new Error('Telegram fayl: lokal yo‘l topilmadi');
+    return new Response(Readable.toWeb(fs.createReadStream(lp)) as any);
+  }
   const base = API().replace(/\/bot/, '/file/bot');
   const r = await fetch(`${base}/${f.file_path}`);
   if (!r.ok || !r.body) throw new Error(`Telegram fayl: ${r.status}`);

@@ -24,6 +24,7 @@ import { recallRoutes } from './routes/recall.js';
 import { captureRoutes } from './routes/capture.js';
 import { startRecallScheduler } from './recall.js';
 import { startArchiveScheduler } from './archive.js';
+import { startScanQueue } from './scans.js';
 import { HttpError, pgMessage } from './errors.js';
 import { pool } from './db.js';
 
@@ -92,6 +93,7 @@ export async function buildApp() {
   await captureRoutes(app);
   startRecallScheduler(app.log);
   startArchiveScheduler(app.log);
+  startScanQueue(app.log);
 
   return app;
 }
