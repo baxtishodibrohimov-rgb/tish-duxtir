@@ -474,7 +474,7 @@ export async function captureRoutes(app: FastifyInstance) {
     if (!can(m, 'patients.view')) throw forbidden();
     const notes = await many<any>(pool, `select n.id, n.order_no, n.label, coalesce(n.scanned_at, n.created_at) at, n.msg_chat, n.msg_id, b.name branch
                                            from capture_scan_notes n left join capture_agents a on a.id = n.agent_id left join branches b on b.id = a.branch_id
-                                          where n.org_id = $1 and n.created_at > now() - interval '14 days' order by n.created_at desc limit 200`, [m.org_id]);
+                                          where n.org_id = $1 and not n.old and n.created_at > now() - interval '14 days' order by n.created_at desc limit 200`, [m.org_id]);
     if (!notes.length) return [];
     const scans = await many<any>(pool, `select label, created_at from capture_scans where org_id = $1 and kind = 'scan' and created_at > now() - interval '15 days'`, [m.org_id]);
     const key = (x: string | null) => scanName(x).toLowerCase().replace(/[ʻʼ‘’`'\s]/g, '');

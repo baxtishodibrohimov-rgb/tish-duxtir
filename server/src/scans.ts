@@ -239,10 +239,10 @@ export async function cbctMessage(orgId: string, m: any, log: { error: (o: any, 
     || [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || null;
   const when = new Date(((o?.date ?? m.forward_date ?? m.date) || Date.now() / 1000) * 1000);
   const caption = cbctCaption({ name, hint, sender, taken_at: when });
-  const row = await one<any>(pool, `insert into capture_scans (org_id, kind, name, size_bytes, caption, hint, sender, src_chat, src_msg, file_uid, taken_at)
-                                    values ($1, 'cbct', $2, $3, $4, $5, $6, $7, $8, $9, $10)
+  const row = await one<any>(pool, `insert into capture_scans (org_id, kind, name, size_bytes, caption, hint, sender, src_chat, src_msg, file_uid, taken_at, old)
+                                    values ($1, 'cbct', $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                                     on conflict (org_id, file_uid) where file_uid is not null do nothing returning id`,
-    [orgId, name, Number(f.file_size) || 0, caption.slice(0, 1024), hint, sender, String(m.chat.id), m.message_id, f.file_unique_id ?? null, when]);
+    [orgId, name, Number(f.file_size) || 0, caption.slice(0, 1024), hint, sender, String(m.chat.id), m.message_id, f.file_unique_id ?? null, when, m.chat.type === 'private']);   // botga forward — eski fayllar importi: bulutga chiqmaydi
   if (row) void processScans(log);
   return !!row;
 }
