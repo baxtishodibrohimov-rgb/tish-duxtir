@@ -179,19 +179,24 @@ export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: ()
             </Row>
             <Row label="Bemor statusi" top>
               <span className="flex flex-wrap gap-1.5">
-                {(statuses.data ?? []).filter((s) => s.kind === 'manual' || f.st.includes(s.id)).map((s) => {
-                  const on = f.st.includes(s.id);
-                  return (
-                    <button key={s.id} type="button" aria-pressed={on} onClick={() => set('st', on ? f.st.filter((x) => x !== s.id) : [...f.st, s.id])}
-                      className={cx('inline-flex h-[30px] items-center gap-1.5 rounded-full border px-2.5 text-[13px]', on ? 'font-medium text-fg' : 'border-line bg-white text-sub')}
-                      style={on ? { borderColor: s.color, background: `${s.color}1a` } : undefined}>
-                      <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />{s.name}
-                    </button>
-                  );
-                })}
+                {(statuses.data ?? []).filter((s) => s.kind === 'manual').map((s) => (
+                  <StatusChip key={s.id} s={s} on={f.st.includes(s.id)} onClick={() => set('st', f.st.includes(s.id) ? f.st.filter((x) => x !== s.id) : [...f.st, s.id])} />
+                ))}
                 {statuses.data?.length === 0 && <span className="pt-1.5 text-[13px] text-sub">Statuslar Sozlamalar → Bemor statuslari bo‘limida qo‘shiladi.</span>}
               </span>
             </Row>
+            {(statuses.data ?? []).some((s) => s.kind === 'reminder') && (
+              <Row label="Eslatish" info="Oxirgi tashrifdan shuncha vaqt o‘tgach bemor «Bemor chaqirish» ro‘yxatiga tushadi (Telegram eslatmasi). Bittasi tanlanadi" top>
+                <span className="flex flex-wrap gap-1.5">
+                  {(statuses.data ?? []).filter((s) => s.kind === 'reminder').map((s) => {
+                    const on = f.st.includes(s.id);
+                    const rem = new Set((statuses.data ?? []).filter((x) => x.kind === 'reminder').map((x) => x.id));
+                    // Eslatish statusi bittadan: yangisi tanlansa eskisi olinadi.
+                    return <StatusChip key={s.id} s={s} on={on} onClick={() => set('st', on ? f.st.filter((x) => x !== s.id) : [...f.st.filter((x) => !rem.has(x)), s.id])} />;
+                  })}
+                </span>
+              </Row>
+            )}
           </div>
         </div>
 
@@ -204,5 +209,15 @@ export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: ()
         </div>
       </div>
     </div>
+  );
+}
+
+function StatusChip({ s, on, onClick }: { s: PatientStatus; on: boolean; onClick: () => void }) {
+  return (
+    <button type="button" aria-pressed={on} onClick={onClick}
+      className={cx('inline-flex h-[30px] items-center gap-1.5 rounded-full border px-2.5 text-[13px]', on ? 'font-medium text-fg' : 'border-line bg-white text-sub')}
+      style={on ? { borderColor: s.color, background: `${s.color}1a` } : undefined}>
+      <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />{s.name}
+    </button>
   );
 }
