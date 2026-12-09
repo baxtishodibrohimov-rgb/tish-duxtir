@@ -357,6 +357,8 @@ export function ArchivedTile({ at }: { at?: string }) {
 function Lightbox({ files, start, onClose }: { files: HFile[]; start: number; onClose: () => void }) {
   const imgs = files.filter((f) => f.kind === 'image' || f.kind === 'xray');
   const [i, setI] = useState(Math.min(start, imgs.length - 1));
+  const [st, setSt] = useState<'load' | 'ok' | 'err'>('load');
+  useEffect(() => setSt('load'), [i]);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); if (e.key === 'ArrowRight') setI((x) => (x + 1) % imgs.length); if (e.key === 'ArrowLeft') setI((x) => (x - 1 + imgs.length) % imgs.length); };
     window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k);
@@ -372,9 +374,14 @@ function Lightbox({ files, start, onClose }: { files: HFile[]; start: number; on
       </div>
       <div className="relative flex min-h-0 flex-1 items-center justify-center px-2 pb-6" onClick={(e) => e.stopPropagation()}>
         {imgs.length > 1 && <button type="button" onClick={() => setI((i - 1 + imgs.length) % imgs.length)} aria-label="Oldingi" className="absolute left-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronLeft size={26} /></button>}
-        {imgs[i]!.archived && <span className="absolute text-sm text-white/70">Telegram arxivdan yuklanmoqda…</span>}
-        <img key={`t${imgs[i]!.id}`} src={`/api/files/${imgs[i]!.id}?thumb=1`} alt="" aria-hidden className="absolute max-h-full max-w-full object-contain" />
-        <img key={imgs[i]!.id} src={`/api/files/${imgs[i]!.id}`} alt="" className="relative max-h-full max-w-full object-contain" />
+        {/* Kichik nusxa butun oynaga cho'ziladi (darhol ko'rinadi), asl rasm yuklangach ustiga chiqadi. */}
+        <span className="relative flex h-full w-full items-center justify-center">
+          <img key={`t${imgs[i]!.id}`} src={`/api/files/${imgs[i]!.id}?thumb=1`} alt="" aria-hidden className="absolute inset-0 h-full w-full object-contain" />
+          <img key={imgs[i]!.id} src={`/api/files/${imgs[i]!.id}`} alt="" onLoad={() => setSt('ok')} onError={() => setSt('err')}
+            className={`absolute inset-0 h-full w-full object-contain transition-opacity ${st === 'ok' ? 'opacity-100' : 'opacity-0'}`} />
+          {st !== 'ok' && <span className="absolute bottom-2 rounded-full bg-black/60 px-3 py-1 text-xs text-white/85">
+            {st === 'err' ? 'Asl rasmni yuklab bo‘lmadi — kichik nusxa ko‘rsatilyapti' : 'Asl rasm yuklanmoqda…'}</span>}
+        </span>
         {imgs.length > 1 && <button type="button" onClick={() => setI((i + 1) % imgs.length)} aria-label="Keyingi" className="absolute right-2 grid h-12 w-12 place-items-center rounded-full bg-white/10 text-white hover:bg-white/20"><ChevronRight size={26} /></button>}
       </div>
     </div>
