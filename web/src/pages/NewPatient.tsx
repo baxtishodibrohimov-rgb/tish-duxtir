@@ -8,6 +8,7 @@ import { useList } from '@/lib/hooks';
 import { MONTHS, ageOf, isoDate, pad, phoneDigits, phoneMask } from '@/lib/format';
 import { Link, useTitle } from '@/lib/router';
 import type { Patient, PatientStatus, RecordFile } from '@/lib/types';
+import { StatusChip } from '@/components/StatusPicker';
 import { cx } from '@/components/ui';
 
 const IN = 'h-[38px] w-full min-w-0 border-0 border-b border-line bg-transparent pr-1 text-[15px] text-fg outline-none focus:border-primary';
@@ -212,12 +213,3 @@ export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: ()
   );
 }
 
-function StatusChip({ s, on, onClick }: { s: PatientStatus; on: boolean; onClick: () => void }) {
-  return (
-    <button type="button" aria-pressed={on} onClick={onClick}
-      className={cx('inline-flex h-[30px] items-center gap-1.5 rounded-full border px-2.5 text-[13px]', on ? 'font-medium text-fg' : 'border-line bg-white text-sub')}
-      style={on ? { borderColor: s.color, background: `${s.color}1a` } : undefined}>
-      <span className="h-2 w-2 rounded-full" style={{ background: s.color }} />{s.name}
-    </button>
-  );
-}

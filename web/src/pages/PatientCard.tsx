@@ -14,6 +14,7 @@ import { Plans } from '@/components/Plans';
 import { FileThumb, HistoryTab } from '@/components/History';
 import { VisitModal } from '@/components/VisitModal';
 import { PatientScans } from '@/components/ScanList';
+import { StatusButton } from '@/components/StatusPicker';
 import { Badge, Button, Card, Confirm, Empty, ErrorBox, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 export { VISIT_STATUS } from '@/lib/visit';
@@ -38,7 +39,7 @@ export function PatientCard({ id }: { id: string }) {
     navigate(`${location.pathname}?${q.toString()}`, true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const tab: Tab = (tab0 as string) === 'files' ? 'docs' : tab0;
-  const { members, memberName, me } = useOrg();
+  const { members, memberName, me, can } = useOrg();
   // Tezkor akt / qabulga yozish bir marta ochiladi: bo'limdan chiqilgach qayta ochilmasin.
   const [book, setBook] = useState(false);
   useEffect(() => { if (tab0 !== 'plans') setQuick(null); if (tab0 !== 'visits') setBook(false); }, [tab0]);
@@ -71,6 +72,7 @@ export function PatientCard({ id }: { id: string }) {
         </div>
         <div className="flex w-full flex-col items-stretch gap-1 md:w-auto md:items-end md:justify-between md:gap-2 md:pt-2">
           <div className="flex flex-wrap items-center gap-2.5 md:justify-end md:gap-3.5">
+            <StatusButton p={p} canEdit={can('patients.edit')} />
             {debt > 0 && <Badge tone="red">Qarz: {som(debt)}</Badge>}
             {debt < 0 && <Badge tone="green">Avans: {som(-debt)}</Badge>}
             {doc && <span title={`Kurator: ${memberName(doc)}`} className="grid h-9 w-9 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: docColor }}>{initials(memberName(doc))}</span>}
