@@ -70,8 +70,10 @@ export async function broadcastText(orgId: string, text: string) {
 
 /** Agent yuborgan ismdan («Eski skan · Ism Familiya · 19.11.2026», «Handy: ...») faqat bemor ismini ajratish. */
 export function scanName(label: string | null | undefined) {
-  return (label ?? '').replace(/^\s*eski skan\s*[·:—-]?\s*/i, '').replace(/^\s*handy:\s*/i, '')
+  const n = (label ?? '').replace(/^\s*eski skan\s*[·:—-]?\s*/i, '').replace(/^\s*handy:\s*/i, '')
     .replace(/\s*[·—-]\s*\d{1,2}\.\d{1,2}\.\d{2,4}\s*$/, '').trim();
+  // Skaner ish nomi ko'pincha faqat sana/raqam («2026-12-03_100_302_dw») — bu ism emas.
+  return /\p{L}{3,}/u.test(n) ? n : '';
 }
 
 /** Ism bo'yicha dasturdagi bemor: ismning hamma so'zlari F.I.O.da bo'lsa (tartibi muhim emas) va FAQAT BITTA bemor mos kelsa. */

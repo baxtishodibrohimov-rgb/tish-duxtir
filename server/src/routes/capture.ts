@@ -228,7 +228,9 @@ export async function captureRoutes(app: FastifyInstance) {
       const taken = f('taken_at') ? new Date(f('taken_at')!) : null;
       const when = taken && !Number.isNaN(+taken) ? `Skanerlangan: ${taken.toLocaleString('ru-RU', tz)}` : new Date().toLocaleString('ru-RU', tz);
       const who = await patientLines(a.org_id, label);
-      const caption = `🗂 Skaner fayli: ${name}${who.text ? `\n${who.text}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
+      const old0 = /^(1|true)$/i.test(f('old') ?? '') || /^eski skan/i.test(label ?? '');
+      const whoText = who.text || (old0 ? '' : '👤 Bemor biriktirilmagan\n#biriktirilmagan');
+      const caption = `🗂 Skaner fayli: ${name}${whoText ? `\n${whoText}` : ''}\n${br?.name ?? ''} · ${a.name}\n${when}`;
       // Eski skan (agent kuzatuvidan oldingi): faqat kanalga boradi. Belgisi: old=1 yoki label «Eski skan» bilan boshlanadi.
       const old = /^(1|true)$/i.test(f('old') ?? '') || /^eski skan/i.test(label ?? '');
       const r = await one<any>(pool, `insert into capture_scans (org_id, agent_id, name, size_bytes, storage_path, caption, sha256, old, label, taken_at, suggest_id)
