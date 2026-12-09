@@ -58,7 +58,7 @@ export function HistoryTab({ p }: { p: Patient }) {
   }, [h.data, q]);
 
   return (
-    <div className="flex max-w-[1100px] flex-col gap-3">
+    <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1 sm:max-w-80">
           <Search size={16} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
@@ -320,18 +320,27 @@ function CommentRow({ k, mine, canEdit, onPhoto, onChanged }: { k: HComment; min
   );
 }
 
-/** Raqamlangan rasmlar qatori (bosilsa katta ochiladi). */
+/** Raqamlangan rasmlar to'ri — butun kenglikda, katta kartochkalar (bosilsa katta ochiladi). */
 function Photos({ files, onOpen }: { files: HFile[]; onOpen: (i: number) => void }) {
+  const imgs = files.filter((f) => f.kind === 'image' || f.kind === 'xray').map((f) => ({ f }));
+  const other = files.filter((f) => f.kind !== 'image' && f.kind !== 'xray');
   return (
-    <div className="flex flex-wrap gap-1">
-      {files.map((f, i) => f.kind === 'image' || f.kind === 'xray' ? (
-        <button key={f.id} type="button" onClick={() => onOpen(i)} aria-label={`Rasm ${i + 1}`} className="relative h-[84px] w-[118px] overflow-hidden bg-muted sm:w-[146px]">
-          <FileThumb id={f.id} at={f.created_at} />
-          <span className="absolute top-0.5 right-1.5 text-[13px] font-semibold text-white [text-shadow:0_1px_3px_rgba(0,0,0,.6)]">{i + 1}</span>
-        </button>
-      ) : (
-        <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="grid h-[84px] w-[118px] place-items-center rounded bg-white p-2 text-center text-xs !text-sub no-underline ring-1 ring-line">{f.name ?? 'Fayl'}</a>
-      ))}
+    <div className="flex flex-col gap-1.5">
+      {imgs.length > 0 && (
+        <div className="grid grid-cols-2 gap-0.5 overflow-hidden rounded-md sm:grid-cols-4 xl:grid-cols-8">
+          {imgs.map(({ f }, n) => (
+            <button key={f.id} type="button" onClick={() => onOpen(n)} aria-label={`Rasm ${n + 1}`} className="group relative aspect-[7/4] overflow-hidden bg-muted">
+              <FileThumb id={f.id} at={f.created_at} className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.04]" />
+              <span className="absolute top-1 right-2 text-[20px] font-semibold text-white/80 [text-shadow:0_1px_3px_rgba(0,0,0,.55)]">{n + 1}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {other.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {other.map((f) => <a key={f.id} href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="grid h-[84px] w-[118px] place-items-center rounded bg-white p-2 text-center text-xs !text-sub no-underline ring-1 ring-line">{f.name ?? 'Fayl'}</a>)}
+        </div>
+      )}
     </div>
   );
 }
