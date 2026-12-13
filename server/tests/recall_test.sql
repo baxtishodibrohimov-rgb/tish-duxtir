@@ -10,6 +10,8 @@ insert into patients (id, org_id, card_number, last_name, first_name, status_ids
   ('9f100000-0000-0000-0000-000000000001', '1f100000-0000-0000-0000-000000000001', '1', 'Statusli', 'A', array[(select id from s1)]),
   ('9f100000-0000-0000-0000-000000000002', '1f100000-0000-0000-0000-000000000001', '2', 'Statussiz', 'B', '{}'),
   ('9f100000-0000-0000-0000-000000000003', '1f100000-0000-0000-0000-000000000001', '3', 'Yozilgan', 'C', array[(select id from s1)]);
+-- Status ancha oldin berilgan (hisob oxirgi tashrifdan).
+update patients set reminder_since = null where org_id = '1f100000-0000-0000-0000-000000000001';
 -- Oxirgi tashrif 2026-01-02 (juma) → chaqirish 2026-02-02 (dushanba), hafta 02.02–08.02, ro'yxatga 01.02 (yakshanba) kiradi.
 insert into visits (org_id, branch_id, patient_id, starts_at, ends_at, status) values
   ('1f100000-0000-0000-0000-000000000001', 'bf100000-0000-0000-0000-000000000001', '9f100000-0000-0000-0000-000000000001', '2026-01-02 10:00+05', '2026-01-02 11:00+05', 'completed'),
@@ -43,3 +45,16 @@ do $$ declare o uuid; pid uuid; n int; begin
   assert n = 0, 'qabulga yozildi — chiqdi';
 end $$;
 \echo OK: qo‘lda belgilangan chaqirish sanasi
+-- Status bugun berilsa — bugundan N oy; tashrifi bo'lmasa ham. Filial — oxirgi tashrif filiali.
+do $$ declare o uuid := '1f100000-0000-0000-0000-000000000001'; pid uuid; b2 uuid; r record; begin
+  insert into branches (org_id, name) values (o, 'Ikkinchi') returning id into b2;
+  insert into patients (org_id, last_name, first_name) values (o, 'Yangi', 'Status') returning id into pid;
+  update patients set status_ids = array[(select id from patient_statuses where org_id = o and reminder_months = 1)] where id = pid;
+  assert (select reminder_since is not null from patients where id = pid), 'status berilgan vaqt yozildi';
+  select * into r from recall_list(o, ((now() at time zone 'Asia/Tashkent')::date + 40)) x where x.patient_id = pid;
+  assert r.due = ((now() at time zone 'Asia/Tashkent')::date + interval '1 month')::date, 'bugundan 1 oy';
+  insert into visits (org_id, branch_id, patient_id, starts_at, ends_at, status) values (o, b2, pid, now() - interval '1 hour', now() - interval '30 minutes', 'completed');
+  select * into r from recall_list(o, ((now() at time zone 'Asia/Tashkent')::date + 40)) x where x.patient_id = pid;
+  assert r.branch_id = b2, 'oxirgi tashrif filiali';
+end $$;
+\echo OK: status bugun berilsa bugundan hisoblanadi; filial — oxirgi tashrif filiali

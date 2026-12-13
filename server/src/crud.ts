@@ -39,7 +39,7 @@ const R: Record<string, Resource> = {
     columns: ['home_branch_id', 'card_number', 'last_name', 'first_name', 'middle_name', 'phone', 'phone2', 'birth_date', 'gender', 'address',
       'source', 'referrer', 'important_info', 'notes', 'status_ids', 'deleted_at', 'email', 'discount_percent', 'curator_id', 'contact_channel',
       'payer', 'registered_on', 'photo_file_id', 'recall_on'],
-    filters: ['home_branch_id', 'deleted_at', 'card_number', 'phone'], search: ['full_name', 'phone', 'card_number'], order: 'created_at desc' },
+    filters: ['home_branch_id', 'deleted_at', 'card_number', 'phone', 'status_ids'], search: ['full_name', 'phone', 'card_number'], order: 'created_at desc' },
   visits: { table: 'visits', scope: 'branch', read: 'schedule.view', write: 'schedule.edit',
     columns: ['branch_id', 'patient_id', 'doctor_id', 'assistant_id', 'room_id', 'starts_at', 'ends_at', 'status', 'is_first_visit', 'comment', 'mood'],
     filters: ['branch_id', 'patient_id', 'doctor_id', 'room_id', 'status', 'starts_at'], order: 'starts_at', crossBranchRead: 'patient' },
