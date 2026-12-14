@@ -54,8 +54,40 @@ export async function buildRecall(org: string, today: string, kind: 'weekly' | '
   return `⏰ Hali yozilmagan bemorlar: ${rows.length} ta — bu hafta yozilishi kerak\n\n` + rows.map((r, i) => line(r, i, bn)).join('\n');
 }
 
+const addDays = (d: string, n: number) => { const x = new Date(d + 'T00:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+
+/**
+ * Bir oylik chaqiruv rejasi: o'tgan haftalardan qolganlar, bu hafta, keyingi 4 hafta (sanasi bo'yicha), ertaga keladiganlar, jami.
+ * «Hozir yuborish» tugmasi, yakshanba 09:00 va xodim botga «chaqiruv» deb yozganda shu yuboriladi.
+ */
+export async function buildPlan(org: string, today: string) {
+  const dow = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;   // 0 — dushanba
+  const mon = addDays(today, -dow);
+  const last = addDays(mon, 28);
+  const [rows, tomorrow, branches] = await Promise.all([
+    many<Row>(pool, `select patient_id, branch_id, full_name, phone, card_number, months, due::text due, wk::text wk, late, next_visit from recall_list($1, $2::date)`, [org, addDays(mon, 34)]),
+    many<any>(pool, 'select * from recall_tomorrow($1, $2::date)', [org, today]),
+    many<any>(pool, 'select id, name from branches where org_id = $1', [org]),
+  ]);
+  const bn = (id: string | null) => (branches.length > 1 ? branches.find((b) => b.id === id)?.name ?? '' : '');
+  const ln = (r: Row, i: number) => `${i + 1}. ${dm(r.due)} — ${r.full_name} — ${phone(r.phone)}${bn(r.branch_id) ? ` · ${bn(r.branch_id)}` : ''}${r.months ? ` (${r.months} oy)` : ' (belgilangan sana)'}${r.late ? ' ⚠️ kech yozilgan' : ''}`;
+  const list = rows.filter((r) => r.wk <= last);
+  let t = `📋 Chaqiruv rejasi — ${dm(today)} holatiga\n`;
+  const old = list.filter((r) => r.wk < mon);
+  if (old.length) t += `\n⏳ O‘tgan haftalardan hali yozilmagan: ${old.length} ta\n` + old.map(ln).join('\n') + '\n';
+  const names = ['🔴 Bu hafta', '🟡 Keyingi hafta', '🟢 2 haftadan keyin', '🟢 3 haftadan keyin', '🟢 4 haftadan keyin'];
+  names.forEach((nm, k) => {
+    const w = addDays(mon, k * 7);
+    const g = list.filter((r) => r.wk === w);
+    t += `\n${nm} (${dm(w)} – ${dm(addDays(w, 6))}): ${g.length} ta\n` + (g.length ? g.map(ln).join('\n') + '\n' : '');
+  });
+  t += `\n📅 Ertaga keladiganlar: ${tomorrow.length} ta\n` + tomorrow.map((x, i) => `${i + 1}. ${hmT(x.starts_at)} — ${x.full_name} — ${phone(x.phone)}${bn(x.branch_id) ? ` · ${bn(x.branch_id)}` : ''}`).join('\n');
+  t += `\n\nJami chaqiriladigan (1 oy ichida): ${list.length} ta.\nBemor jadvalga yozilsa — ro‘yxatdan o‘zi chiqadi.`;
+  return t;
+}
+
 /** Bitta xodimga: avval egasining biznes akkauntidan, bormasa — bot orqali. */
-async function sendTo(org: string, chatId: number, text: string, conn: string | null) {
+export async function sendTo(org: string, chatId: number, text: string, conn: string | null) {
   const parts: string[] = [];
   let rest = text + FOOTER;
   while (rest.length > 3900) { const cut = rest.lastIndexOf('\n', 3900); parts.push(rest.slice(0, cut > 0 ? cut : 3900)); rest = rest.slice(cut > 0 ? cut + 1 : 3900); }
@@ -95,9 +127,12 @@ export async function runRecallSlot(org: string, force = false) {
     if (!ins) return null;
   }
   const out: string[] = [];
-  const main = await buildRecall(org, t.d, t.dow === 7 && t.h === 9 ? 'weekly' : 'daily');
-  if (main) out.push(main);
-  if (t.h === 9 || force) { const tm = await buildRecall(org, t.d, 'tomorrow'); if (tm) out.push(tm); }
+  if (t.dow === 7 && t.h === 9) out.push(await buildPlan(org, t.d));   // yakshanba: bir oylik reja (ertangilar ichida)
+  else {
+    const main = await buildRecall(org, t.d, 'daily');
+    if (main) out.push(main);
+    if (t.h === 9 || force) { const tm = await buildRecall(org, t.d, 'tomorrow'); if (tm) out.push(tm); }
+  }
   let sent = 0, total = 0;
   for (const m of out) { const r = await sendRecall(org, m); sent += r.sent; total = r.total; }
   return { messages: out.length, sent, total };

@@ -14,6 +14,7 @@ import { bad, forbidden, notFound, HttpError } from '../errors.js';
 import { staffSummary, staffLines, techSummary, today } from '../ledger.js';
 import { buildXlsx, fileSafe, type XCell, type XSheet } from '../xlsx.js';
 import { cbctMessage } from '../scans.js';
+import { buildPlan, sendTo, tashkentNow } from '../recall.js';
 
 let botUsername: string | null = null;
 export const API = () => `${config.telegramApi}/bot${config.telegramToken}`;
@@ -221,6 +222,14 @@ export async function telegramRoutes(app: FastifyInstance) {
                           select id, $2, $3, $4, now() from orgs where tg_owner_user_id = $1
                           on conflict (org_id, chat_id) do update set name = coalesce(excluded.name, tg_chats.name), username = excluded.username, last_in_at = now()`,
           [conn.owner_user_id, bm.chat.id, name, bm.chat.username ?? null]).catch((e) => req.log.error(e));
+        // Xodim «chaqiruv» deb yozsa — bir oylik chaqiruv rejasi (faqat eslatma oladigan xodimlarga).
+        if (/^\/?chaqiruv\b/i.test(String(bm.text ?? '').trim())) {
+          try {
+            const o = await one<any>(pool, `select o.id from orgs o join tg_chats c on c.org_id = o.id and c.chat_id = $2 and c.recall
+                                              where o.tg_owner_user_id = $1 limit 1`, [conn.owner_user_id, bm.chat.id]);
+            if (o) { const t = await tashkentNow(); await sendTo(o.id, Number(bm.chat.id), await buildPlan(o.id, t.d), bm.business_connection_id); }
+          } catch (e) { req.log.error(e, 'chaqiruv rejasi'); }
+        }
       }
       return { ok: true };
     }
@@ -311,6 +320,11 @@ export async function telegramRoutes(app: FastifyInstance) {
           return one<any>(c, 'update counterparties set telegram_chat_id = $2, telegram_name = $3 where id = $1 returning name', [l.counterparty_id, chat, name]);
         });
         await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: r ? `✅ Ulandingiz: ${r.name}\nEndi sizga pul berilganda shu yerga hisobot keladi.\n/hisobot — joriy hisobot` : 'Havola eskirgan yoki ishlatilgan. Klinikadan yangisini so‘rang.' });
+      } else if (/^\/?chaqiruv\b/i.test(text)) {
+        const orgs = await many<any>(pool, 'select org_id from tg_chats where chat_id = $1 and recall', [chat]);
+        if (!orgs.length) await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: 'Siz chaqiruv eslatmalarini oluvchi xodim sifatida belgilanmagansiz.' });
+        const t = await tashkentNow();
+        for (const o of orgs) await sendTo(o.org_id, chat, await buildPlan(o.org_id, t.d), null);
       } else if (text.startsWith('/hisobot')) {
         // Har bir ulangan kontragent va filial bo'yicha hisobot (bo'sh filiallar o'tkazib yuboriladi).
         const reps = await tx(null, async (c) => {

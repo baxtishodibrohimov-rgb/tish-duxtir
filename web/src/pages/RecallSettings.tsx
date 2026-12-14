@@ -13,7 +13,7 @@ interface St { bot: boolean; owner_linked: boolean; code: string | null; connect
 /** Sozlamalar → Bemor chaqirish: eslatish statusi bor bemorlar haqida xodimlarga Telegram eslatmalari. */
 export function RecallSettings() {
   const q = useQuery({ queryKey: ['recall', 'status'], queryFn: () => http.get<St>('/api/recall/status') });
-  const pv = useQuery({ queryKey: ['recall', 'preview'], queryFn: () => http.get<{ daily: string | null; tomorrow: string | null; footer: string }>('/api/recall/preview') });
+  const pv = useQuery({ queryKey: ['recall', 'preview'], queryFn: () => http.get<{ plan: string; footer: string }>('/api/recall/preview') });
   const [show, setShow] = useState(false);
   const code = useAction(() => http.post('/api/recall/code'), { onDone: () => { void q.refetch(); } });
   const tog = useAction(({ id, v }: { id: string; v: boolean }) => http.patch(`/api/recall/chats/${id}`, { recall: v }), { onDone: () => { void q.refetch(); } });
@@ -27,12 +27,14 @@ export function RecallSettings() {
     <div className="flex max-w-[900px] flex-col gap-4">
       <Card className="flex flex-col gap-2 p-5 text-sm">
         <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><BellRing size={18} className="text-primary" />Bemor chaqirish eslatmalari</h2>
-        <p className="m-0 text-sub">Faqat <b>eslatish statusi</b> (1 oy, 3 oy…) bor bemorlar uchun. Chaqirish sanasi = oxirgi tashrif + statusdagi oylar.
-          Yakshanba 09:00 da keyingi hafta ro‘yxati, har kuni 09:00, 12:00, 15:00, 18:00 da hali yozilmaganlar, har kuni 09:00 da ertaga keladiganlar yuboriladi.
-          Bemor shu yoki keyingi haftaga yozilsa — ro‘yxatdan o‘zi chiqadi.</p>
+        <p className="m-0 text-sub">Faqat <b>eslatish statusi</b> (1 oy, 3 oy…) bor bemorlar uchun. Chaqirish sanasi = oxirgi tashrif (yoki status berilgan kun) + statusdagi oylar.
+          Yakshanba 09:00 da bir oylik reja (haftalar bo‘yicha), har kuni 09:00, 12:00, 15:00, 18:00 da hali yozilmaganlar, har kuni 09:00 da ertaga keladiganlar yuboriladi.
+          Bemor shu yoki keyingi haftaga yozilsa — ro‘yxatdan o‘zi chiqadi.
+          Xodim istalgan vaqtda sizga (yoki botga) <b>chaqiruv</b> deb yozsa — bir oylik rejani oladi.</p>
         <div className="mt-1 flex flex-wrap gap-4"><span>Hozir chaqirish kerak: <b>{s.pending}</b> ta</span><span>Ertaga keladi: <b>{s.tomorrow}</b> ta</span>
-          <button type="button" onClick={() => setShow(!show)} className="text-primary">{show ? 'Yashirish' : 'Xabar matnini ko‘rish'}</button></div>
-        {show && <pre className="m-0 max-h-80 overflow-auto rounded-lg bg-surface p-3 text-xs whitespace-pre-wrap">{[pv.data?.daily, pv.data?.tomorrow].filter(Boolean).join('\n\n———\n\n') || 'Hozircha ro‘yxat bo‘sh.'}{pv.data?.footer}</pre>}
+          <button type="button" onClick={() => setShow(!show)} className="text-primary">{show ? 'Yashirish' : 'Bir oylik rejani ko‘rish'}</button>
+          {s.chats.some((c) => c.recall) && <Button size="sm" loading={test.isPending} onClick={() => test.mutate(undefined)}><Send size={14} /> Hozir Telegramga yuborish</Button>}</div>
+        {show && <pre className="m-0 max-h-80 overflow-auto rounded-lg bg-surface p-3 text-xs whitespace-pre-wrap">{pv.data?.plan ?? 'Yuklanmoqda…'}{pv.data?.footer}</pre>}
       </Card>
 
       <Card className="flex flex-col gap-3 p-5 text-sm">
@@ -66,7 +68,7 @@ export function RecallSettings() {
       <Card className="overflow-x-auto">
         <div className="flex items-center gap-2 border-b border-line bg-muted px-4 py-2 text-sm font-semibold">Xodimlar (sizga Telegramda yozganlar)
           <span className="flex-1" />
-          {s.chats.some((c) => c.recall) && <Button size="sm" loading={test.isPending} onClick={() => test.mutate(undefined)}><Send size={14} /> Hozir yuborish (sinov)</Button>}
+          {s.chats.some((c) => c.recall) && <Button size="sm" loading={test.isPending} onClick={() => test.mutate(undefined)}><Send size={14} /> Hozir Telegramga yuborish</Button>}
         </div>
         {s.chats.length === 0 && <div className="p-6 text-center text-sm text-sub">Hali hech kim yo‘q. Bot biznes akkauntga ulangach, sizga yozgan xodimlar shu yerda chiqadi.</div>}
         {s.chats.map((c) => (

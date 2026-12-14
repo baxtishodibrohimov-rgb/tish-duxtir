@@ -7,7 +7,7 @@ import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { bad, forbidden } from '../errors.js';
 import { enabled } from './telegram.js';
-import { buildRecall, recallRows, sendRecall, tashkentNow, FOOTER } from '../recall.js';
+import { buildPlan, recallRows, sendRecall, tashkentNow, FOOTER } from '../recall.js';
 
 export async function recallRoutes(app: FastifyInstance) {
   const guard = (req: any) => { const m = requireMember(req); if (!can(m, 'settings.edit')) throw forbidden(); return m; };
@@ -45,18 +45,14 @@ export async function recallRoutes(app: FastifyInstance) {
   app.get('/api/recall/preview', async (req) => {
     const m = guard(req);
     const t = await tashkentNow();
-    const [daily, tomorrow] = await Promise.all([buildRecall(m.org_id, t.d, 'daily'), buildRecall(m.org_id, t.d, 'tomorrow')]);
-    return { daily, tomorrow, footer: FOOTER };
+    return { plan: await buildPlan(m.org_id, t.d), footer: FOOTER };
   });
 
-  // Sinov: hozirgi ro'yxatni darhol yuborish (yoki bitta xodimga sinov xabari).
+  // Hozir yuborish: bir oylik chaqiruv rejasini belgilangan xodimlarga darhol yuborish.
   app.post('/api/recall/test', async (req) => {
     const m = guard(req);
     const t = await tashkentNow();
-    const msgs = [await buildRecall(m.org_id, t.d, 'daily'), await buildRecall(m.org_id, t.d, 'tomorrow')].filter(Boolean) as string[];
-    if (!msgs.length) msgs.push('✅ Sinov xabari: hozircha chaqirish kerak bo‘lgan bemor yo‘q.');
-    let sent = 0, total = 0;
-    for (const x of msgs) { const r = await sendRecall(m.org_id, x); sent = Math.max(sent, r.sent); total = r.total; }
+    const { sent, total } = await sendRecall(m.org_id, await buildPlan(m.org_id, t.d));
     if (!total) throw bad('Xabar oladigan xodim belgilanmagan');
     return { sent, total };
   });
