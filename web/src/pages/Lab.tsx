@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertTriangle, CheckCircle2, ClipboardList, Columns3, FlaskConical, Hourglass, List, Search, Send, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ClipboardList, Columns3, FlaskConical, Hourglass, List, Search, Send, Trash2, X } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -236,6 +236,7 @@ export function OrderDrawer({ id, onClose }: { id: string; onClose: () => void }
   const save = useAction((patch: Record<string, unknown>) => http.patch(`/api/lab/orders/${id}`, { ...patch, comment: comment.trim() || undefined }),
     { invalidate: ['lab'], success: 'Saqlandi', onDone: () => setComment('') });
   const checked = useAction(() => http.post(`/api/lab/orders/${id}/checked`, { comment: comment.trim() || undefined }), { invalidate: ['lab'], success: 'Belgilandi', onDone: () => setComment('') });
+  const del = useAction(() => http.del(`/api/lab/orders/${id}`), { invalidate: ['lab'], success: 'Buyurtma o‘chirildi', onDone: onClose });
   const o = q.data;
   const R = 'grid grid-cols-[120px_1fr] items-center gap-x-3 gap-y-2 text-sm';
   const inp = 'h-9 w-full rounded-lg border border-line bg-white px-2 text-sm disabled:bg-surface disabled:text-fg';
@@ -294,6 +295,13 @@ export function OrderDrawer({ id, onClose }: { id: string; onClose: () => void }
                 )}
               </div>
               <button type="button" onClick={() => { if (confirm('Buyurtma bekor qilinsinmi? Texnikka pul yozilmaydi.')) save.mutate({ status: 'cancelled' }); }} className="self-start text-xs text-bad hover:underline">Buyurtmani bekor qilish</button>
+            </section>
+          )}
+
+          {o.can_drive && o.status === 'cancelled' && (
+            <section className="flex flex-wrap items-center gap-3 rounded-xl border border-[#fecaca] bg-bad-soft p-3 text-sm">
+              <span className="flex-1">Buyurtma bekor qilingan. Ro‘yxatdan butunlay olib tashlash mumkin.</span>
+              <Button variant="danger" size="sm" loading={del.isPending} onClick={() => { if (confirm('Buyurtma butunlay o‘chirilsinmi? Qaytarib bo‘lmaydi.')) del.mutate(undefined); }}><Trash2 size={14} /> O‘chirish</Button>
             </section>
           )}
 

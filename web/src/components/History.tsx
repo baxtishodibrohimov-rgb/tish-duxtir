@@ -179,11 +179,11 @@ function StageCard({ r, p, canEdit, meId, isOwner }: { r: HRecord; p: Patient; c
           </h3>
           <span className="text-xs"><span className="text-primary-hover">{memberName(r.doctor_id)}</span><span className="ml-3 text-sub">{dmyhm(r.created_at)}</span></span>
         </div>
-        {canEdit && (
+        {canEdit && !r.act_id && (
           <span className="flex flex-none items-center gap-0.5">
             <button type="button" onClick={() => setEd({ title: r.title ?? r.diagnosis ?? '', tooth: r.tooth ?? '', description: r.description ?? '' })} aria-label="Bosqichni tahrirlash" title="Tahrirlash"
               className="grid h-9 w-9 place-items-center rounded-md text-sub hover:bg-muted hover:text-fg"><Pencil size={16} /></button>
-            {!r.act_id && <button type="button" onClick={() => setAskDel(true)} aria-label="Bosqichni o‘chirish" title="O‘chirish"
+            {<button type="button" onClick={() => setAskDel(true)} aria-label="Bosqichni o‘chirish" title="O‘chirish"
               className="grid h-9 w-9 place-items-center rounded-md text-sub hover:bg-bad-soft hover:text-bad"><Trash2 size={16} /></button>}
           </span>
         )}
@@ -195,7 +195,7 @@ function StageCard({ r, p, canEdit, meId, isOwner }: { r: HRecord; p: Patient; c
             <input value={ed.title} onChange={(e) => setEd({ ...ed, title: e.target.value })} aria-label="Bosqich nomi" className="h-9 rounded-lg border border-line bg-white px-3 text-sm" />
             <input value={ed.tooth} onChange={(e) => setEd({ ...ed, tooth: e.target.value })} aria-label="Tish raqami" placeholder="Tish" className="h-9 rounded-lg border border-line bg-white px-3 text-sm" />
           </div>
-          <textarea rows={3} value={ed.description} onChange={(e) => setEd({ ...ed, description: e.target.value })} aria-label="Matn" className="rounded-lg border border-line bg-white px-3 py-2 text-sm" />
+          <textarea rows={Math.min(14, Math.max(4, ed.description.split('\n').length + 1))} value={ed.description} onChange={(e) => setEd({ ...ed, description: e.target.value })} aria-label="Matn" className="rounded-lg border border-line bg-white px-3 py-2 text-sm" />
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setEd(null)} className="h-9 px-3 text-sm text-sub">Bekor qilish</button>
             <button type="button" onClick={() => saveEd.mutate(undefined)} className="h-9 rounded-lg bg-primary px-4 text-sm font-medium text-white">Saqlash</button>
@@ -297,7 +297,7 @@ function CommentRow({ k, mine, canEdit, onPhoto, onChanged }: { k: HComment; min
     <div className="group relative border-t border-line bg-[#f7f9fa] px-4 py-3">
       <EntryHead uid={k.author_id} at={k.created_at} edited={!!k.edited_at} />
       {canEdit && mine && ed === null && (
-        <span className="absolute top-2.5 right-3 flex gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100">
+        <span className="absolute top-2.5 right-3 flex gap-0.5">
           {k.text !== null && <button type="button" onClick={() => setEd(k.text ?? '')} aria-label="Izohni tahrirlash" title="Tahrirlash" className="grid h-8 w-8 place-items-center rounded-md text-sub hover:bg-white"><Pencil size={14} /></button>}
           <button type="button" onClick={() => setAskDel(true)} aria-label="Izohni o‘chirish" title="O‘chirish" className="grid h-8 w-8 place-items-center rounded-md text-sub hover:bg-white hover:text-bad"><Trash2 size={14} /></button>
         </span>
@@ -305,13 +305,15 @@ function CommentRow({ k, mine, canEdit, onPhoto, onChanged }: { k: HComment; min
       <div className="flex flex-col gap-2 pl-11">
         {ed !== null ? (
           <div className="flex flex-col gap-2">
-            <textarea autoFocus rows={2} value={ed} onChange={(e) => setEd(e.target.value)} aria-label="Izoh matni" className="rounded-lg border border-line bg-white px-3 py-2 text-sm" />
+            <textarea autoFocus rows={Math.min(14, Math.max(3, ed.split('\n').length + 1))} value={ed} onChange={(e) => setEd(e.target.value)} aria-label="Izoh matni" className="rounded-lg border border-line bg-white px-3 py-2 text-sm leading-relaxed" />
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setEd(null)} className="h-8 px-3 text-sm text-sub">Bekor</button>
               <button type="button" onClick={() => save.mutate(undefined)} className="h-8 rounded-lg bg-primary px-3 text-sm text-white">Saqlash</button>
             </div>
           </div>
-        ) : k.text && <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap text-[#3d4858]">{k.text}</p>}
+        ) : k.text && (canEdit && mine
+          ? <p className="m-0 cursor-text pr-16 text-sm leading-relaxed whitespace-pre-wrap text-[#3d4858]" title="Tahrirlash uchun bosing" onClick={() => setEd(k.text ?? '')}>{k.text}</p>
+          : <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap text-[#3d4858]">{k.text}</p>)}
         {k.sticker && <span className="text-[44px] leading-none" role="img" aria-label="Stiker">{k.sticker}</span>}
         {k.files.length > 0 && <Photos files={k.files} onOpen={onPhoto} />}
       </div>
@@ -434,19 +436,19 @@ function Composer({ p, recordId, onSent }: { p: Patient; recordId: string; onSen
     if (pics.length) await uploadFiles(p.id, recordId, k.id, pics);
     return k;
   }, { onDone: (k) => { if (!k) return; setText(''); setPics([]); setStick(false); onSent(); } });
-  useEffect(() => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 160)}px`; } }, [text]);
+  useEffect(() => { const el = ta.current; if (el) { el.style.height = 'auto'; el.style.height = `${Math.min(el.scrollHeight, 320)}px`; } }, [text]);
   const has = !!text.trim() || pics.length > 0;
   return (
     <div className="relative border-t border-line bg-white px-4 py-2">
       <PickedPhotos files={pics} onChange={setPics} />
       <div className="flex items-end gap-1">
         <textarea ref={ta} rows={1} value={text} onChange={(e) => setText(e.target.value)} placeholder="Izoh yozing…" aria-label="Izoh yozing"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send.mutate(undefined); } }}
+          onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send.mutate(undefined); } }}   // Enter — yangi qator; yuborish — tugma yoki Ctrl+Enter
           className="min-h-9 flex-1 resize-none border-0 bg-transparent py-2 text-sm outline-none placeholder:text-faint" />
         <button type="button" onClick={() => setStick(!stick)} aria-expanded={stick} aria-label="Stiker qo‘yish" title="Stiker"
           className={cx('grid h-9 w-9 place-items-center rounded-md hover:bg-muted', stick ? 'text-primary' : 'text-sub')}><Smile size={18} /></button>
         <PhotoButton onPick={(fs) => setPics([...pics, ...fs])} />
-        {has && <button type="button" disabled={send.isPending} onClick={() => send.mutate(undefined)} aria-label="Yuborish" title="Yuborish (Enter)"
+        {has && <button type="button" disabled={send.isPending} onClick={() => send.mutate(undefined)} aria-label="Yuborish" title="Yuborish (Ctrl+Enter)"
           className="grid h-9 w-9 place-items-center rounded-md bg-primary text-white disabled:opacity-60"><SendHorizontal size={17} /></button>}
       </div>
       {stick && (

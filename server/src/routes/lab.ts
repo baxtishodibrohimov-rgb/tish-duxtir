@@ -125,6 +125,18 @@ export async function labRoutes(app: FastifyInstance) {
     });
   });
 
+  // Bekor qilingan buyurtmani butunlay o'chirish (ro'yxatdan yo'qoladi). Faqat ma'sul shaxs yoki rahbar.
+  app.delete<{ Params: { id: string } }>('/api/lab/orders/:id', async (req) => {
+    const m = requireMember(req);
+    return tx(m.user_id, async (c) => {
+      const o = await loadOrder(c, m, req.params.id);
+      if (!canDrive(m, o)) throw forbidden('Buyurtmani faqat ma’sul shaxs o‘chiradi');
+      if (o.status !== 'cancelled') throw bad('Avval buyurtmani bekor qiling');
+      await c.query('delete from lab_orders where id = $1', [o.id]);
+      return { ok: true };
+    });
+  });
+
   // "Texnikdan xabar oldim" — muddat yaqinlashgandagi eslatmani yopadi.
   app.post<{ Params: { id: string } }>('/api/lab/orders/:id/checked', async (req) => {
     const m = requireMember(req);
