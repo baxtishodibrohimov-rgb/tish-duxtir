@@ -15,7 +15,7 @@ import { useQueryParam } from '@/lib/router';
 
 type S = 'wh' | 'brands' | 'products' | 'groups' | 'suppliers' | 'writeoff';
 const TABS: { key: S; label: string }[] = [
-  { key: 'wh', label: 'Omborlar' }, { key: 'brands', label: 'Brendlar' }, { key: 'products', label: 'Tovarlar' }, { key: 'groups', label: 'Material guruhlari' },
+  { key: 'wh', label: 'Omborlar' }, { key: 'brands', label: 'Brendlar' }, { key: 'products', label: 'Tovarlar' },
   { key: 'suppliers', label: 'Kontragentlar' }, { key: 'writeoff', label: 'Material chiqarish' },
 ];
 

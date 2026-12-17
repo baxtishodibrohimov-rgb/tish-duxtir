@@ -86,12 +86,21 @@ export function Stock({ wh }: { wh: WhCtx }) {
       if (f === 'neg') return qty < 0;
       return true;
     });
-    const m = new Map<string, Product[]>();
+    // Toifa bo'yicha guruhlar — chap daraxt tartibida (ichki toifa: «Ota › Bola»); toifasizlar oxirida.
+    const cats = [...wh.catMap.values()];
+    const kids = (id: string | null) => cats.filter((c) => c.parent_id === id).sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, 'uz'));
+    const order = new Map<string, { i: number; label: string }>();
+    const walk = (id: string | null, path: string[]) => { for (const c of kids(id)) { const lp = [...path, c.name]; order.set(c.id, { i: order.size, label: lp.join(' › ') }); walk(c.id, lp); } };
+    walk(null, []);
+    const NONE = 'Toifasiz';
+    const m = new Map<string, { i: number; list: Product[] }>();
     for (const p of items) {
-      const loc = (all ? wh.warehouses.map((w) => wh.settingOf(p.id, w.id)?.location).find(Boolean) : wh.settingOf(p.id, whId)?.location) || 'Joyi ko‘rsatilmagan';
-      m.set(loc, [...(m.get(loc) ?? []), p]);
+      const o = (p.category_id && order.get(p.category_id)) || { i: 1e9, label: NONE };
+      const g = m.get(o.label) ?? { i: o.i, list: [] };
+      g.list.push(p);
+      m.set(o.label, g);
     }
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'uz'));
+    return [...m.entries()].sort((a, b) => a[1].i - b[1].i).map(([k, g]) => [k, g.list.sort((x, y) => x.name.localeCompare(y.name, 'uz'))] as [string, Product[]]);
   }, [wh, whId, q, f]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!tabs.length) return <Empty>Omborlar yo‘q. Sozlamalarda ombor qo‘shing.</Empty>;
@@ -141,6 +150,8 @@ export function Stock({ wh }: { wh: WhCtx }) {
                     <div className={cx('text-[15px] font-semibold', st === 'out' ? 'text-bad' : 'text-primary-hover')}>{p.name}</div>
                     <div className={cx('text-xs', st === 'out' ? 'text-[#f87171]' : 'text-sub')}>{wh.brandMap.get(p.brand_id ?? '')?.name ?? '—'}{p.sku && ` · ${p.sku}`}</div>
                     {p.pack_unit && p.pack_qty > 1 && <div className={cx('text-xs', st === 'out' ? 'text-[#f87171]' : 'text-sub')}>1 {p.pack_unit} = {p.pack_qty} {p.unit}</div>}
+                    {(() => { const loc = all ? wh.warehouses.map((w) => wh.settingOf(p.id, w.id)?.location).find(Boolean) : wh.settingOf(p.id, whId)?.location;
+                      return loc ? <div className="text-xs text-sub">📍 {loc}</div> : null; })()}
                   </div>
                   {can && (
                     <div className="flex gap-1.5 px-2 pb-2">
