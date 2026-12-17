@@ -16,6 +16,7 @@ import { config } from '../config.js';
 import { HttpError, bad, forbidden, notFound } from '../errors.js';
 import { enabled as tgEnabled } from './telegram.js';
 import { TG_UPLOAD_MAX } from '../archive.js';
+import { VAULT_CHUNK } from '../vault.js';
 import { assignScan, broadcastText, patientLines, processScans, scanName, scanTargets, suggestPatients } from '../scans.js';
 
 const sha = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
@@ -41,7 +42,7 @@ async function syncCaptureRecord(c: Db, recordId: string) {
 
 interface AgentCtx { id: string; org_id: string; branch_id: string; name: string }
 
-async function requireAgent(req: FastifyRequest): Promise<AgentCtx> {
+export async function requireAgent(req: FastifyRequest): Promise<AgentCtx> {
   const h = req.headers.authorization ?? '';
   const t = h.startsWith('Bearer ') ? h.slice(7).trim() : '';
   if (t.length < 20) throw new HttpError(401, 'Agent ulanmagan');
@@ -91,12 +92,15 @@ export async function captureRoutes(app: FastifyInstance) {
   app.get('/api/agent/status', async (req) => {
     const a = await requireAgent(req);
     const info = await one<any>(pool, `select o.name org, br.name branch,
-                                              o.scan_chat_id is not null or exists (select 1 from counterparties c where c.id = any(o.scan_staff) and c.telegram_chat_id is not null) scan_ready
+                                              o.scan_chat_id is not null or exists (select 1 from counterparties c where c.id = any(o.scan_staff) and c.telegram_chat_id is not null) scan_ready,
+                                              o.vault_chat_id is not null vault_ready
                                          from orgs o join branches br on br.id = $2 where o.id = $1`, [a.org_id, a.branch_id]);
     const s = await activeSession(a.branch_id);
     return { agent: a.name, org: info?.org, branch: info?.branch, server_time: new Date().toISOString(),
       // Skaner ZIP: yuborish sozlanganmi va eng katta hajm (MB)
       scan_ready: tgEnabled() && !!info?.scan_ready, scan_max_mb: Math.round(TG_UPLOAD_MAX / 1024 / 1024),
+      // Katta fayllar arxivi: kanal ulanganmi, tavsiya etilgan bo'lak (MB) va bitta faylning eng katta hajmi (bayt)
+      archive_ready: tgEnabled() && !!info?.vault_ready, archive_chunk_mb: VAULT_CHUNK / 1024 / 1024, archive_max_bytes: TG_UPLOAD_MAX,
       session: s ? { patient_id: s.patient_id, patient_name: s.patient_name, card_number: s.card_number, started_at: s.started_at, xray: s.xray, photo: s.photo } : null };
   });
 

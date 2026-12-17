@@ -295,6 +295,16 @@ export async function telegramRoutes(app: FastifyInstance) {
       } catch (e) { req.log.error(e, 'arxiv kanali'); }
       return { ok: true };
     }
+    // Katta fayllar arxivi kanali: kanalga "/fayllar <kod>" (Sozlamalar → Rasm agenti → Katta fayllar arxivi).
+    if (cpost?.chat?.id && typeof cpost.text === 'string' && /^\/fayllar(@\w+)?(\s|$)/.test(cpost.text.trim())) {
+      const code = cpost.text.trim().split(/\s+/)[1] ?? '';
+      try {
+        const org = code ? await one<any>(pool, `update orgs set vault_chat_id = $2, vault_link_code = null where vault_link_code = $1 returning name`, [code, String(cpost.chat.id)]) : null;
+        await tg('sendMessage', { chat_id: cpost.chat.id, text: org ? `✅ Bu kanal «${org.name}» katta fayllar arxivi sifatida ulandi. Agent yuborgan videolar va bemor papkalari shu yerga tartib bilan joylanadi.` : 'Kod noto‘g‘ri. Dasturda Sozlamalar → Rasm agenti → Katta fayllar arxivi bo‘limidan yangi kod oling.' });
+        if (org) await tg('deleteMessage', { chat_id: cpost.chat.id, message_id: cpost.message_id }).catch(() => {});
+      } catch (e) { req.log.error(e, 'katta arxiv kanali'); }
+      return { ok: true };
+    }
     // Skaner fayllari kanali: kanalga "/skaner <kod>" (Sozlamalar → Rasm agenti).
     if (cpost?.chat?.id && typeof cpost.text === 'string' && cpost.text.trim().startsWith('/skaner')) {
       const code = cpost.text.trim().split(/\s+/)[1] ?? '';

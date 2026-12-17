@@ -22,6 +22,8 @@ import { archiveRoutes } from './routes/archive.js';
 import { closingRoutes } from './routes/closing.js';
 import { recallRoutes } from './routes/recall.js';
 import { captureRoutes } from './routes/capture.js';
+import { vaultRoutes } from './routes/vault.js';
+import { startVaultScheduler } from './vault.js';
 import { startRecallScheduler } from './recall.js';
 import { startArchiveScheduler } from './archive.js';
 import { startScanQueue } from './scans.js';
@@ -91,8 +93,10 @@ export async function buildApp() {
   await closingRoutes(app);
   await recallRoutes(app);
   await captureRoutes(app);
+  await vaultRoutes(app);
   startRecallScheduler(app.log);
   startArchiveScheduler(app.log);
+  startVaultScheduler(app.log);
   startScanQueue(app.log);
 
   return app;

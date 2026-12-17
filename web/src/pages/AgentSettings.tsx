@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Camera, FolderArchive, KeyRound, Plus, Send, Trash2 } from 'lucide-react';
+import { Archive, Camera, FolderArchive, KeyRound, Plus, RotateCcw, Send, Trash2 } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
@@ -67,6 +67,7 @@ export function AgentSettings() {
         </form>
       </Card>
       <ScanSettings />
+      <VaultSettings />
       <Confirm open={!!del} danger yes="O‘chirish" loading={remove.isPending} onNo={() => setDel(null)} onYes={() => del && remove.mutate(del.id)}
         text={`«${del?.name}» agenti o‘chirilsinmi? U kompyuterdan rasm yubora olmay qoladi (yuborilgan rasmlar o‘chmaydi).`} />
     </div>
@@ -153,6 +154,77 @@ function ScanSettings() {
                 : r.pending ? <span className="text-warn">navbatda{r.error ? ` (qayta urinadi: ${r.error})` : '…'}</span>
                 : <span className="text-bad">ketmadi{r.error ? `: ${r.error}` : ''}</span>}</span>
           ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+interface VaultItem { id: string; kind: 'video' | 'file' | 'note'; name: string | null; collection: string | null; section: string | null; caption: string | null;
+  size_bytes: number; received: number; status: 'uploading' | 'queued' | 'posted' | 'failed'; error: string | null; attempts: number; created_at: string; posted_at: string | null }
+interface VaultCfg { linked: boolean; code: string | null; counts: { uploading: number; queued: number; posted: number; failed: number };
+  used_bytes: number; limit_bytes: number; max_file_bytes: number; items: VaultItem[] }
+const GB = (n: number) => `${(n / 1024 ** 3).toFixed(n >= 10 * 1024 ** 3 ? 0 : 1)} GB`;
+const MBs = (n: number) => (n >= 1024 ** 3 ? GB(n) : `${(n / 1048576).toFixed(n >= 1048576 * 10 ? 0 : 1)} MB`);
+const VST: Record<VaultItem['status'], [string, string]> = {
+  uploading: ['yuklanmoqda', 'text-primary'], queued: ['navbatda', 'text-warn'], posted: ['kanalda', 'text-ok'], failed: ['xato', 'text-bad'],
+};
+
+/** Katta fayllar arxivi: agent bo'laklab yuklagan kurs videolari va bemor papkalari (ZIP) — bot orqali alohida kanalga, tartib bilan. */
+function VaultSettings() {
+  const q = useQuery({ queryKey: ['vault'], queryFn: () => http.get<VaultCfg>('/api/vault'),
+    refetchInterval: (x) => (x.state.data && (x.state.data.counts.uploading || x.state.data.counts.queued) ? 10000 : 60000) });
+  const code = useAction(() => http.post('/api/vault/code'), { onDone: () => void q.refetch() });
+  const unlink = useAction(() => http.del('/api/vault/link'), { success: 'Kanal uzildi', onDone: () => void q.refetch() });
+  const retry = useAction((id: string) => http.post(`/api/vault/${id}/retry`), { success: 'Navbatga qaytarildi', onDone: () => void q.refetch() });
+  const drop = useAction((id: string) => http.del(`/api/vault/${id}`), { success: 'Navbatdan olib tashlandi', onDone: () => void q.refetch() });
+  const s = q.data;
+  if (!s) return null;
+  const c = s.counts;
+  return (
+    <Card className="flex flex-col gap-3 p-5 text-sm">
+      <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><Archive size={18} className="text-primary" />Katta fayllar arxivi</h2>
+      <span className="text-sub">Agentning «Arxiv» bo‘limidan yuborilgan kurs videolari va bemor papkalari (ZIP) shu kanalga <b>yuborilgan tartibda</b> joylanadi.
+        Bitta fayl {MBs(s.max_file_bytes)} gacha — kattaroq videoni agent o‘zi bo‘laklarga bo‘ladi. Kanalga joylangach fayl serverdan o‘chiriladi.</span>
+      {s.linked ? (
+        <span className="flex flex-wrap items-center gap-2"><span className="text-ok">✓ Arxiv kanali ulangan</span>
+          <Button size="sm" variant="ghost" onClick={() => unlink.mutate(undefined)} loading={unlink.isPending}>Uzish</Button></span>
+      ) : s.code ? (
+        <span className="flex flex-col gap-1 text-sub">
+          <span>Yopiq kanal oching, botni kanalga <b>administrator</b> qiling, keyin kanalga shu xabarni yozing:</span>
+          <code className="w-fit rounded bg-muted px-2 py-1 text-[13px] text-fg">/fayllar {s.code}</code>
+          <Button size="sm" className="w-fit" onClick={() => void q.refetch()}>Tekshirish</Button>
+        </span>
+      ) : <Button size="sm" className="w-fit" onClick={() => code.mutate(undefined)} loading={code.isPending}><Send size={14} /> Arxiv kanalini ulash</Button>}
+
+      <div className="flex flex-wrap gap-x-5 gap-y-1">
+        <span>Kanalda: <b>{c.posted}</b></span><span>Navbatda: <b>{c.queued}</b></span><span>Yuklanmoqda: <b>{c.uploading}</b></span>
+        {c.failed > 0 && <span className="text-bad">Xato: <b>{c.failed}</b></span>}
+        <span className="text-sub">Serverda vaqtincha: {GB(s.used_bytes)} / {GB(s.limit_bytes)}</span>
+      </div>
+
+      {s.items.length > 0 && (
+        <div className="flex max-h-[420px] flex-col overflow-y-auto rounded-lg border border-line">
+          {s.items.map((it) => {
+            const [label, tone] = VST[it.status];
+            const title = it.kind === 'note' ? (it.caption ?? '').split('\n')[0] : it.name;
+            return (
+              <div key={it.id} className="flex items-center gap-3 border-t border-line px-3 py-2 first:border-t-0">
+                <span className="w-5 flex-none text-center">{it.kind === 'video' ? '🎬' : it.kind === 'file' ? '🗂' : '📚'}</span>
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="truncate font-medium">{title || '—'}</span>
+                  <span className="truncate text-xs text-sub">{[it.collection, it.section].filter(Boolean).join(' · ')}{it.kind !== 'note' && ` · ${MBs(it.size_bytes)}`} · {dmyhm(it.posted_at ?? it.created_at)}</span>
+                  {it.status === 'uploading' && it.size_bytes > 0 && (
+                    <span className="mt-1 h-1.5 w-full max-w-[280px] overflow-hidden rounded-full bg-muted"><span className="block h-full bg-primary" style={{ width: `${Math.round((it.received * 100) / it.size_bytes)}%` }} /></span>)}
+                  {it.error && it.status !== 'posted' && <span className="truncate text-xs text-bad" title={it.error}>{it.error}</span>}
+                </span>
+                <span className={cx('flex-none text-xs font-medium', tone)}>{label}{it.status === 'uploading' && it.size_bytes > 0 ? ` ${Math.round((it.received * 100) / it.size_bytes)}%` : ''}</span>
+                {it.status === 'failed' && <Button size="sm" variant="ghost" aria-label="Qayta urinish" title="Qayta urinish" onClick={() => retry.mutate(it.id)}><RotateCcw size={14} /></Button>}
+                {it.status !== 'posted' && <Button size="sm" variant="ghost" aria-label="Navbatdan olib tashlash" title="Navbatdan olib tashlash"
+                  onClick={() => { if (confirm('Navbatdan olib tashlansinmi? Serverdagi vaqtinchalik fayl o‘chiriladi.')) drop.mutate(it.id); }}><Trash2 size={14} /></Button>}
+              </div>
+            );
+          })}
         </div>
       )}
     </Card>

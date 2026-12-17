@@ -19,6 +19,8 @@ RUN npm ci --omit=dev -w server && npm cache clean --force
 COPY --from=build /app/server/dist server/dist
 COPY server/migrations server/migrations
 WORKDIR /app/server
+# Katta fayllar arxivi: video davomiyligi va kichik rasmi uchun
+RUN apk add --no-cache ffmpeg
 # Bemor fayllari uchun papka (docker volume shu egalik bilan yaratiladi)
 RUN mkdir -p /data/files && chown -R node:node /data
 USER node
