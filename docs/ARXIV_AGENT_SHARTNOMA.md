@@ -12,8 +12,10 @@ Server ularni **agent yuborgan tartibda** bot orqali alohida **arxiv kanaliga** 
 - JSON so'rovlarda `Content-Type: application/json`. Bo'lak yuborishda `Content-Type: application/octet-stream`.
 - **Bitta fayl ≤ `archive_max_bytes`.** Hozir bu 2 097 152 000 bayt (2000 MiB).
   - Kattaroq videoni agent o'zi `-c copy` bilan **≤ 1900 MiB** bo'laklarga bo'ladi. Qayta kodlanmaydi.
-  - Har bir bo'lak alohida fayl sifatida yuboriladi.
-  - «1/N-qism» yozuvini izohga **agentning o'zi** qo'shadi.
+  - Har bir bo'lak alohida fayl sifatida yuboriladi (`kind: "video"`), ketma-ket: 1-qism, 2-qism…
+  - Qism raqami va vaqt oralig'ini izohga **agentning o'zi** qo'shadi, masalan:
+    `🧩 1/2-qism · 00:00:00–00:16:27 (to'liq video 00:20:06)`.
+  - Server videoni bo'lmaydi va qayta kodlamaydi. ffmpeg faqat davomiylik va kichik rasm (ko'rinish) olish uchun ishlatiladi.
 - **Video kanalda pleerda ochilishi uchun:** `.mp4`, `.m4v` yoki `.mov`, `kind: "video"`. Kodek H.264/AAC bo'lishi va `moov` boshda turishi (faststart) kerak.
   - Boshqa formatlar (`.avi`, `.mkv`, `.wmv`) **hujjat** sifatida joylanadi.
   - Bo'lishda `-movflags +faststart` ishlating.
