@@ -69,6 +69,23 @@ Boshqa saytlar uchun Nginx 80/443 portlarni egallagan bo'lsa, Caddy faqat ichki 
 2. `deploy/nginx-tishduxtir.conf` ni `/etc/nginx/sites-available/tishduxtir` ga nusxa oling, `server_name` ni tekshiring, `sites-enabled` ga ulang va `nginx -t && systemctl reload nginx`.
 3. HTTPS: `certbot --nginx -d yangi.tishduxtir.com`.
 
+### Claude MCP (faqat o'qish)
+
+Claude (claude.ai) klinika bazasidan o'qib, hisob-kitob qilib javob berishi uchun alohida servis. Bazaga faqat SELECT huquqi bor `tishduxtir_mcp` foydalanuvchisi bilan ulanadi. Har so'rovga 5 soniya va 500 qator chegarasi qo'yilgan. Maxfiy ustunlar (parol xeshlari, agent kalitlari, ulash kodlari) ko'rinmaydi.
+
+1. DNS: `mcp.DOMAIN` uchun A yozuvini server IP manziliga yo'naltiring.
+2. `.env` ga ikkita tasodifiy qiymat qo'shing (ekranga chiqarilmaydi):
+   ```bash
+   echo "MCP_KEY=$(openssl rand -hex 32)" >> .env
+   echo "MCP_DB_PASSWORD=$(openssl rand -hex 32)" >> .env
+   ```
+   `COMPOSE_PROFILES` qatoriga `mcp` qo'shing, masalan `COMPOSE_PROFILES=tgapi,mcp`.
+3. `docker compose up -d --build --force-recreate api mcp`. API foydalanuvchi parolini o'rnatadi, `mcp` servisi esa `127.0.0.1:8091` da ishlaydi.
+4. Nginx: `deploy/nginx-mcp.conf`. Uni aaPanel'da yangi sayt sifatida qo'shing: 127.0.0.1:8091 ga teskari proksi, SSL va o'chirilgan kirish jurnali bilan.
+5. Ulagich manzili: `https://mcp.DOMAIN/mcp/<MCP_KEY>`. Kalitni ko'rish uchun: `grep MCP_KEY .env`. Kalitni hech kimga bermang. Almashtirish uchun `.env` da yangisini yozing va `docker compose up -d mcp` ni ishga tushiring.
+
+Toollar: `klinika_royxatlari`, `bemor_qidirish`, `bemor_kartasi`, `qabullar`, `moliya_hisoboti`, `lab_buyurtmalar`, `baza_sxemasi`, `sql_sorov`.
+
 ### 4. Tashkilot, filiallar va egasini yaratish
 
 ```bash

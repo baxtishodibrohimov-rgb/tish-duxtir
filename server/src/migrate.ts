@@ -27,6 +27,25 @@ export async function migrate() {
       c.release();
     }
   }
+  await syncMcpRole();
+}
+
+// Claude MCP serverining faqat o'qiydigan foydalanuvchisi: parol .env dagi MCP_DB_PASSWORD dan.
+// Parol bo'lmasa — rol kira olmaydi (nologin). Parol hech qayerga yozilmaydi va logga chiqmaydi.
+async function syncMcpRole() {
+  const pw = process.env.MCP_DB_PASSWORD ?? '';
+  const exists = (await pool.query(`select 1 from pg_roles where rolname = 'tishduxtir_mcp'`)).rowCount;
+  if (!exists) return;
+  if (!pw) { await pool.query('alter role tishduxtir_mcp nologin'); return; }
+  if (!/^[A-Za-z0-9_-]{32,}$/.test(pw)) {
+    console.error('MCP_DB_PASSWORD kamida 32 belgi (harf, raqam, _ yoki -) bo‘lishi kerak — MCP o‘chirilgan qoldi');
+    await pool.query('alter role tishduxtir_mcp nologin');
+    return;
+  }
+  const c = await pool.connect();
+  try { await c.query(`alter role tishduxtir_mcp login password ${c.escapeLiteral(pw)}`); }
+  finally { c.release(); }
+  console.log('✓ MCP: faqat o‘qiydigan foydalanuvchi tayyor');
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

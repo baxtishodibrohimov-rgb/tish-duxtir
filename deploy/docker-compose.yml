@@ -29,6 +29,8 @@ services:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_API: ${TELEGRAM_API:-}
       PUBLIC_URL: ${PUBLIC_URL:-https://tishduxtir.com}
+      # Claude MCP: faqat o'qiydigan baza foydalanuvchisining paroli (API ishga tushganda o'rnatadi)
+      MCP_DB_PASSWORD: ${MCP_DB_PASSWORD:-}
     volumes:
       - files:/data/files
       - tgdata:/var/lib/telegram-bot-api:ro
@@ -45,6 +47,22 @@ services:
       TELEGRAM_LOCAL: "1"
     volumes:
       - tgdata:/var/lib/telegram-bot-api
+
+  # Claude uchun faqat o'qiydigan MCP server (mcp.<domen> → Nginx → 127.0.0.1:8091).
+  # Yoqish: .env da COMPOSE_PROFILES ga mcp qo'shing, MCP_KEY va MCP_DB_PASSWORD (README: "Claude MCP").
+  mcp:
+    build: { context: .., target: api }
+    profiles: [mcp]
+    restart: unless-stopped
+    depends_on: [api]
+    command: ["node", "dist/mcp/index.js"]
+    environment:
+      NODE_ENV: production
+      MCP_KEY: ${MCP_KEY:-}
+      MCP_ORG_ID: ${MCP_ORG_ID:-}
+      MCP_DATABASE_URL: postgres://tishduxtir_mcp:${MCP_DB_PASSWORD:-}@db:5432/tishduxtir
+    ports:
+      - "127.0.0.1:${MCP_PORT:-8091}:3100"
 
   web:
     build: { context: .., target: web }
