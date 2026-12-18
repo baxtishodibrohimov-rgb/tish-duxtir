@@ -10,3 +10,4 @@ server/data
 deploy/.env
 deploy/backups
 data/files
+deploy/update

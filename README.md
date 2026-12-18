@@ -69,6 +69,19 @@ Boshqa saytlar uchun Nginx 80/443 portlarni egallagan bo'lsa, Caddy faqat ichki 
 2. `deploy/nginx-tishduxtir.conf` ni `/etc/nginx/sites-available/tishduxtir` ga nusxa oling, `server_name` ni tekshiring, `sites-enabled` ga ulang va `nginx -t && systemctl reload nginx`.
 3. HTTPS: `certbot --nginx -d yangi.tishduxtir.com`.
 
+### Dasturni yangilash tugmasi (terminalsiz)
+
+**Sozlamalar → Dasturni yangilash** bo'limini faqat ega ko'radi. U yerda yangi o'zgarishlar ro'yxati va **«Yangilash»** tugmasi turadi. Tugma bosilganda sayt serverga so'rov qoldiradi. Serverdagi `deploy/autoupdate.sh` skripti cron orqali har daqiqada ishga tushadi va shu so'rovni bajaradi: `git pull`, `docker compose up -d --build`, so'ng sayt ishlayotganini tekshiradi. Saytning o'zi Docker'ga kira olmaydi.
+
+Bir martalik sozlash (root):
+
+```bash
+cd /opt/tish-duxtir/deploy && docker compose up -d --build --force-recreate api web
+(crontab -l 2>/dev/null | grep -v autoupdate.sh; echo "* * * * * /bin/sh /opt/tish-duxtir/deploy/autoupdate.sh >/dev/null 2>&1") | crontab -
+```
+
+Holat va jurnal `deploy/update/` papkasida saqlanadi.
+
 ### Claude MCP (faqat o'qish)
 
 Claude (claude.ai) klinika bazasidan o'qib, hisob-kitob qilib javob berishi uchun alohida servis. Bazaga faqat SELECT huquqi bor `tishduxtir_mcp` foydalanuvchisi bilan ulanadi. Har so'rovga 5 soniya va 500 qator chegarasi qo'yilgan. Maxfiy ustunlar (parol xeshlari, agent kalitlari, ulash kodlari) ko'rinmaydi.

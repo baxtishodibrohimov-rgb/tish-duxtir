@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BellRing, Camera, Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
+import { BellRing, Camera, Download, Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
 import { CAT_ICONS, CatIconSvg } from '@/components/WorksWizard';
 import { WorkMaterials } from '@/components/WorkMaterials';
 import { RecallSettings } from './RecallSettings';
 import { AgentSettings } from './AgentSettings';
+import { UpdateSettings } from './UpdateSettings';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { useOrg, ROLE_LABEL, ALL_PERMS, roleDefault } from '@/lib/auth';
@@ -14,11 +15,11 @@ import { useQueryParam, useTitle } from '@/lib/router';
 import type { Brand, Branch, CalcCard, CatIcon, WorkMatGroup, Member, PatientStatus, Perm, PriceCategory, PriceItem, Product, Role, Room } from '@/lib/types';
 import { Badge, Button, Card, Confirm, Empty, Field, Input, Modal, PageLoader, Select, Switch, Toggle, cx } from '@/components/ui';
 
-type Tab = 'profile' | 'clinic' | 'staff' | 'schedule' | 'price' | 'works' | 'salary' | 'statuses' | 'recall' | 'agent' | 'dicts';
+type Tab = 'profile' | 'clinic' | 'staff' | 'schedule' | 'price' | 'works' | 'salary' | 'statuses' | 'recall' | 'agent' | 'dicts' | 'update';
 
 export function Settings() {
   useTitle('Sozlamalar');
-  const { can } = useOrg();
+  const { can, me } = useOrg();
   const tabs: { key: Tab; label: string; icon: (p: { size?: number }) => React.ReactNode; show: boolean }[] = [
     { key: 'profile', label: 'Mening profilim', icon: User, show: true },
     { key: 'clinic', label: 'Klinika', icon: Building2, show: can('settings.edit') },
@@ -31,6 +32,7 @@ export function Settings() {
     { key: 'recall', label: 'Bemor chaqirish', icon: BellRing, show: can('settings.edit') },
     { key: 'agent', label: 'Rasm agenti', icon: Camera, show: can('settings.edit') },
     { key: 'dicts', label: 'Ma’lumotnomalar', icon: BookOpen, show: can('settings.edit') || can('cashbox.edit') },
+    { key: 'update', label: 'Dasturni yangilash', icon: Download, show: me?.role === 'owner' },
   ];
   const [tab0, setTab] = useQueryParam<Tab>('tab', 'profile');
   const tab: Tab = (tab0 as string) === 'branches' ? 'clinic' : tab0;
@@ -58,6 +60,7 @@ export function Settings() {
       {cur === 'recall' && <RecallSettings />}
       {cur === 'agent' && <AgentSettings />}
       {cur === 'dicts' && <Dicts />}
+      {cur === 'update' && <UpdateSettings />}
     </div>
   );
 }

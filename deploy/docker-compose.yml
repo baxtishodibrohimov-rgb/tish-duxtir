@@ -34,6 +34,8 @@ services:
     volumes:
       - files:/data/files
       - tgdata:/var/lib/telegram-bot-api:ro
+      # «Dasturni yangilash» tugmasi: sayt so'rov qoldiradi, serverdagi autoupdate.sh (cron) bajaradi
+      - ./update:/data/update
 
   # O'zimizning Telegram Bot API server: bot 2 GB gacha fayl yuboradi (umumiy serverda 50 MB).
   # Yoqish: .env da COMPOSE_PROFILES=tgapi, TELEGRAM_API_ID, TELEGRAM_API_HASH, TELEGRAM_API=http://tgapi:8081
