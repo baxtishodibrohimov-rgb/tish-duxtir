@@ -28,7 +28,7 @@ export function RecallSettings() {
       <Card className="flex flex-col gap-2 p-5 text-sm">
         <h2 className="m-0 flex items-center gap-2 text-base font-semibold"><BellRing size={18} className="text-primary" />Bemor chaqirish eslatmalari</h2>
         <p className="m-0 text-sub">Faqat <b>eslatish statusi</b> (1 oy, 3 oy…) bor bemorlar uchun. Chaqirish sanasi = oxirgi tashrif (yoki status berilgan kun) + statusdagi oylar.
-          Yakshanba 09:00 da bir oylik reja (haftalar bo‘yicha), har kuni 09:00, 12:00, 15:00, 18:00 da hali yozilmaganlar, har kuni 09:00 da ertaga keladiganlar yuboriladi.
+          Yakshanba 07:00 da bir oylik reja (haftalar bo‘yicha), har kuni 07:00, 12:00, 17:00 da hali yozilmaganlar, har kuni 07:00 da ertaga keladiganlar yuboriladi.
           Bemor shu yoki keyingi haftaga yozilsa — ro‘yxatdan o‘zi chiqadi.
           Xodim istalgan vaqtda sizga (yoki botga) <b>chaqiruv</b> deb yozsa — bir oylik rejani oladi.</p>
         <div className="mt-1 flex flex-wrap gap-4"><span>Hozir chaqirish kerak: <b>{s.pending}</b> ta</span><span>Ertaga keladi: <b>{s.tomorrow}</b> ta</span>

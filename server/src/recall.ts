@@ -1,13 +1,14 @@
 // Bemor chaqirish eslatmalari: eslatish statusi bor bemorlar ro'yxati xodimlarga Telegram orqali
 // (egasining biznes akkauntidan; bormasa — botning o'zidan).
-//   * Yakshanba 09:00 — keyingi hafta chaqirish kerak bo'lganlar (+ o'tgan haftadan qolganlar)
-//   * Har kuni 09:00, 12:00, 15:00, 18:00 — hali yozilmaganlar (hammasi yozilsa — xabar yo'q)
-//   * Har kuni 09:00 — ertaga keladigan bemorlar
+//   * Yakshanba 07:00 — keyingi hafta chaqirish kerak bo'lganlar (+ o'tgan haftadan qolganlar)
+//   * Har kuni 07:00, 12:00, 17:00 — hali yozilmaganlar (hammasi yozilsa — xabar yo'q)
+//   * Har kuni 07:00 — ertaga keladigan bemorlar
 import { pool, one, many } from './db.js';
 import { enabled, tg } from './routes/telegram.js';
 
 export const FOOTER = '\n\nℹ️ Eslatmalar kelib turishi uchun kuniga kamida bir marta shu chatga istalgan belgi (masalan, nuqta) yuboring.';
-const SLOTS = [9, 12, 15, 18];
+const MORNING = 7;                 // yakshanba rejasi va «ertaga keladiganlar» shu soatda
+const SLOTS = [MORNING, 12, 17];   // Toshkent vaqti
 const dm = (d: string) => d.slice(8, 10) + '.' + d.slice(5, 7);
 const phone = (p: string | null) => {
   const d = (p ?? '').replace(/\D/g, '').replace(/^998/, '');
@@ -58,7 +59,7 @@ const addDays = (d: string, n: number) => { const x = new Date(d + 'T00:00:00Z')
 
 /**
  * Bir oylik chaqiruv rejasi: o'tgan haftalardan qolganlar, bu hafta, keyingi 4 hafta (sanasi bo'yicha), ertaga keladiganlar, jami.
- * «Hozir yuborish» tugmasi, yakshanba 09:00 va xodim botga «chaqiruv» deb yozganda shu yuboriladi.
+ * «Hozir yuborish» tugmasi, yakshanba 07:00 va xodim botga «chaqiruv» deb yozganda shu yuboriladi.
  */
 export async function buildPlan(org: string, today: string) {
   const dow = (new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7;   // 0 — dushanba
@@ -127,11 +128,11 @@ export async function runRecallSlot(org: string, force = false) {
     if (!ins) return null;
   }
   const out: string[] = [];
-  if (t.dow === 7 && t.h === 9) out.push(await buildPlan(org, t.d));   // yakshanba: bir oylik reja (ertangilar ichida)
+  if (t.dow === 7 && t.h === MORNING) out.push(await buildPlan(org, t.d));   // yakshanba: bir oylik reja (ertangilar ichida)
   else {
     const main = await buildRecall(org, t.d, 'daily');
     if (main) out.push(main);
-    if (t.h === 9 || force) { const tm = await buildRecall(org, t.d, 'tomorrow'); if (tm) out.push(tm); }
+    if (t.h === MORNING || force) { const tm = await buildRecall(org, t.d, 'tomorrow'); if (tm) out.push(tm); }
   }
   let sent = 0, total = 0;
   for (const m of out) { const r = await sendRecall(org, m); sent += r.sent; total = r.total; }
