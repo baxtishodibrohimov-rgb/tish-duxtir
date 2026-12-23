@@ -5,13 +5,16 @@ import { pool, one, many, type Db } from './db.js';
 import { config } from './config.js';
 import { HttpError, bad } from './errors.js';
 import type { MemberCtx } from './perms.js';
+import { devicesOf, revokeDevice, sessionId, touchSession } from './sessions.js';
+import { rememberPassword } from './pwview.js';
+import { randomUUID } from 'node:crypto';
 
 export const COOKIE = 'td_session';
 
 export interface UserCtx { id: string; full_name: string; email: string | null; phone: string | null; avatar_url: string | null }
 
 declare module 'fastify' {
-  interface FastifyRequest { user_: UserCtx | null; member: MemberCtx | null }
+  interface FastifyRequest { user_: UserCtx | null; member: MemberCtx | null; sid: string | null }
 }
 declare module '@fastify/jwt' {
   interface FastifyJWT { payload: { uid: string; tv: number } }
@@ -62,6 +65,7 @@ async function loadMember(userId: string, orgId?: string): Promise<MemberCtx | n
 export async function registerAuth(app: FastifyInstance) {
   app.decorateRequest('user_', null);
   app.decorateRequest('member', null);
+  app.decorateRequest('sid', null);
 
   // Har bir so'rovda sessiyani tekshiramiz (agar cookie bo'lsa).
   app.addHook('onRequest', async (req) => {
@@ -70,8 +74,12 @@ export async function registerAuth(app: FastifyInstance) {
     try {
       const p = app.jwt.verify<{ uid: string; tv: number }>(token);
       const u = await one<any>(pool,
-        'select id, full_name, email, phone, avatar_url, token_version, is_active from users where id = $1', [p.uid]);
-      if (!u || !u.is_active || u.token_version !== p.tv) return;
+        `select u.id, u.full_name, u.email, u.phone, u.avatar_url, u.token_version, u.is_active, s.revoked_at,
+                s.id is null or s.last_seen_at < now() - interval '5 minutes' or s.ip is distinct from $3 stale
+           from users u left join user_sessions s on s.id = $2 and s.user_id = u.id where u.id = $1`, [p.uid, sessionId(token), req.ip]);
+      if (!u || !u.is_active || u.token_version !== p.tv || u.revoked_at) return;
+      req.sid = sessionId(token);
+      if (u.stale) await touchSession(req.sid, u.id, p.tv, req);
       req.user_ = { id: u.id, full_name: u.full_name, email: u.email, phone: u.phone, avatar_url: u.avatar_url };
       // Oxirgi faollik: ko'pi bilan 5 daqiqada bir marta yoziladi, javobni kutdirmaydi.
       void pool.query(`update users set last_seen_at = now() where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '5 minutes')`, [u.id]).catch(() => {});
@@ -81,7 +89,7 @@ export async function registerAuth(app: FastifyInstance) {
   });
 
   const setSession = (reply: FastifyReply, uid: string, tv: number) => {
-    const token = app.jwt.sign({ uid, tv }, { expiresIn: '30d' });
+    const token = app.jwt.sign({ uid, tv }, { expiresIn: '30d', jti: randomUUID() });   // jti — har kirish alohida qurilma
     reply.setCookie(COOKIE, token, {
       httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/', maxAge: 60 * 60 * 24 * 30,
     });
@@ -98,11 +106,14 @@ export async function registerAuth(app: FastifyInstance) {
     // Vaqt bo'yicha farqni kamaytirish uchun foydalanuvchi bo'lmasa ham hash tekshiramiz.
     const ok = await bcrypt.compare(password, u?.password_hash ?? '$2a$11$invalidinvalidinvalidinvalidinvalidinvalidinvalidinva');
     if (!u || !ok || !u.is_active) throw new HttpError(401, 'Login yoki parol noto‘g‘ri');
+    await rememberPassword(pool, u.id, password);
+    void pool.query(`delete from user_sessions where last_seen_at < now() - interval '90 days'`).catch(() => {});
     setSession(reply, u.id, u.token_version);
     return { ok: true };
   });
 
-  app.post('/api/auth/logout', async (_req, reply) => {
+  app.post('/api/auth/logout', async (req, reply) => {
+    if (req.user_ && req.sid) await revokeDevice(req.user_.id, req.sid);
     reply.clearCookie(COOKIE, { path: '/' });
     return { ok: true };
   });
@@ -124,7 +135,21 @@ export async function registerAuth(app: FastifyInstance) {
     const r = await one<any>(pool,
       'update users set password_hash = $2, token_version = token_version + 1 where id = $1 returning token_version',
       [u.id, await hashPassword(next)]);
+    await rememberPassword(pool, u.id, next);
     setSession(reply, u.id, r.token_version);
+    return { ok: true };
+  });
+
+  // Mening qurilmalarim. Rusumni (Android) faqat brauzerning o'zi aytadi — sahifa ochilganda yuboriladi.
+  app.post('/api/me/device', async (req) => {
+    const u = requireUser(req);
+    const b = z.object({ model: z.string().trim().min(1).max(60) }).parse(req.body);
+    await pool.query('update user_sessions set model = $3 where id = $1 and user_id = $2 and model is distinct from $3', [req.sid, u.id, b.model]);
+    return { ok: true };
+  });
+  app.get('/api/me/devices', async (req) => devicesOf(requireUser(req).id, req.sid));
+  app.delete<{ Params: { id: string } }>('/api/me/devices/:id', async (req) => {
+    if (!(await revokeDevice(requireUser(req).id, req.params.id))) throw new HttpError(404, 'Qurilma topilmadi');
     return { ok: true };
   });
 

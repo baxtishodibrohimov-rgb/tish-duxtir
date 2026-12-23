@@ -42,7 +42,7 @@ export function Login() {
           </Field>
           {error && <p role="alert" className="m-0 text-sm text-bad">{error}</p>}
           <Button type="submit" variant="primary" loading={busy} className="mt-1 h-10">Kirish</Button>
-          <p className="m-0 text-center text-xs text-faint">Parolni unutgan bo‘lsangiz, klinika rahbariga murojaat qiling.</p>
+          <p className="m-0 text-center text-xs text-faint">Parolni unutgan bo‘lsangiz, klinika rahbariga murojaat qiling. Xodimlar parolini klinika rahbari ko‘ra oladi.</p>
         </div>
       </form>
     </div>

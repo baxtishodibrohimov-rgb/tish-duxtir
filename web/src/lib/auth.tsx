@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { http, ApiError } from './api';
 import { phoneFmt } from './format';
@@ -60,6 +60,14 @@ interface AuthValue {
   memberName: (userId: string | null | undefined) => string;
 }
 
+async function reportDevice() {
+  try {
+    const n = navigator as Navigator & { userAgentData?: { getHighEntropyValues?: (h: string[]) => Promise<{ model?: string }> } };
+    const model = /Macintosh/.test(n.userAgent) && n.maxTouchPoints > 1 ? 'iPad' : (await n.userAgentData?.getHighEntropyValues?.(['model']))?.model;
+    if (model) await http.post('/api/me/device', { model: model.slice(0, 60) });
+  } catch { /* rusumsiz ham ishlayveradi */ }
+}
+
 const Ctx = createContext<AuthValue | null>(null);
 const BRANCH_KEY = 'td-branch';
 
@@ -78,6 +86,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       catch (e) { if (e instanceof ApiError && e.status === 401) return null; throw e; }
     },
   });
+
+  // Qurilma rusumi: Android Chrome aytadi, iPad esa o'zini Mac deb ko'rsatadi (barmoqli ekranidan ajratamiz).
+  const uid = me.data?.user.id;
+  useEffect(() => { if (uid) void reportDevice(); }, [uid]);
 
   const value = useMemo<AuthValue>(() => {
     const d = me.data;

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BellRing, Camera, Download, Menu, Palette, Pencil, Plus, Trash2, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
+import { BellRing, Camera, Download, Menu, Palette, Pencil, Plus, Trash2, Eye, EyeOff, User, Users, Tag, ListOrdered, Building2, CalendarDays, Banknote, BookOpen } from 'lucide-react';
 import { CAT_ICONS, CatIconSvg } from '@/components/WorksWizard';
 import { WorkMaterials } from '@/components/WorkMaterials';
 import { RecallSettings } from './RecallSettings';
@@ -110,6 +110,7 @@ function Profile() {
       <LoginGroup />
       <MyTelegram />
       <Group title="Parol">
+        {me.role !== 'owner' && <p className="m-0 border-b border-line py-2.5 text-[13px] text-sub">Parolingizni klinika rahbari ko‘ra oladi. Boshqa joyda (bank, pochta) ishlatadigan parolingizni qo‘ymang.</p>}
         <Item label="Joriy parol"><input type="password" aria-label="Joriy parol" autoComplete="current-password" className={SIN} value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Item>
         <Item label="Yangi parol" hint="Kamida 8 belgi"><input type="password" aria-label="Yangi parol" autoComplete="new-password" className={SIN} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Item>
         <Item label="Yangi parolni takrorlang"><input type="password" aria-label="Yangi parolni takrorlang" autoComplete="new-password" className={SIN} value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} /></Item>
@@ -118,6 +119,7 @@ function Profile() {
           <Button size="sm" variant="primary" loading={savePw.isPending} disabled={!pw.current || !pw.next} onClick={() => savePw.mutate(undefined)}>Parolni yangilash</Button>
         </div>
       </Group>
+      <Group title="Qurilmalarim"><div className="py-2.5"><Devices base="/api/me/devices" /></div></Group>
     </div>
   );
 }
@@ -514,7 +516,58 @@ function MyTelegram() {
   );
 }
 
-interface Account { id: string; email: string | null; phone: string | null; last_seen_at: string | null; telegram: boolean; telegram_name: string | null }
+interface Device { id: string; name: string; ip: string | null; created_at: string; last_seen_at: string; current: boolean }
+
+/** Kirib turgan qurilmalar ro'yxati, bittalab chiqarib yuborish. */
+function Devices({ base }: { base: string }) {
+  const q = useQuery({ queryKey: ['devices', base], queryFn: () => http.get<Device[]>(base) });
+  const out = useAction((id: string) => http.del(`${base}/${id}`), { invalidate: ['devices', 'staff-accounts'], success: 'Qurilma chiqarib yuborildi' });
+  if (!q.data) return <span className="text-sm text-sub">Yuklanmoqda…</span>;
+  if (!q.data.length) return <span className="text-sm text-sub">Hozir hech qaysi qurilmadan kirilmagan</span>;
+  return (
+    <div className="flex flex-col divide-y divide-line">
+      {q.data.map((d) => (
+        <div key={d.id} className="flex flex-wrap items-center gap-2 py-2 text-sm first:pt-0 last:pb-0">
+          <div className="min-w-[180px] flex-1">
+            <div className="font-medium">{d.name}</div>
+            <div className="text-xs text-sub">IP: {d.ip ?? 'noma’lum'} · kirgan: {dmyhm(d.created_at)} · oxirgi faollik: {dmyhm(d.last_seen_at)}</div>
+          </div>
+          {d.current ? <Badge tone="blue">Shu qurilma</Badge> : <Button size="sm" variant="ghost" className="text-bad" disabled={out.isPending} onClick={() => out.mutate(d.id)}>Chiqarib yuborish</Button>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** Xodim paroli: nuqtalar bilan yopiq, ko'z belgisi bilan ochiladi (faqat egasi; o'z parolini tasdiqlaydi). */
+function StaffPassword({ id, known }: { id: string; known: boolean }) {
+  const [pw, setPw] = useState<string | null>(null);
+  const [ask, setAsk] = useState(false);
+  const [mine, setMine] = useState('');
+  const show = useAction((current?: string) => http.post<{ locked: boolean; password: string | null }>(`/api/staff/${id}/password/show`, current ? { current } : {}), { onDone: (r) => {
+    if (r.locked) { setAsk(true); return; }
+    setAsk(false); setMine('');
+    if (r.password) setPw(r.password); else toast.error('Parol hali noma’lum: xodim qayta kirsa yoki yangi parol berilsa ko‘rinadi');
+  } });
+  // Ochiq parol ekranda qolib ketmasin.
+  useEffect(() => { if (!pw) return; const t = setTimeout(() => setPw(null), 30_000); return () => clearTimeout(t); }, [pw]);
+  if (!known) return <div className="text-xs text-faint" title="Xodim qayta kirsa yoki siz yangi parol bersangiz ko‘rinadi">Parol: hali noma’lum</div>;
+  return (
+    <div className="flex items-center gap-1.5">
+      <span className="text-sub">Parol:</span><span className={cx('break-all', pw ? 'font-mono font-medium select-all' : 'tracking-widest')}>{pw ?? '••••••••'}</span>
+      <button type="button" disabled={show.isPending} onClick={() => (pw ? setPw(null) : show.mutate(undefined))} aria-label={pw ? 'Parolni yopish' : 'Parolni ko‘rish'} title={pw ? 'Yopish' : 'Ko‘rish'}
+        className="grid h-7 w-7 place-items-center rounded text-sub hover:bg-muted hover:text-fg">{pw ? <EyeOff size={15} /> : <Eye size={15} />}</button>
+      <Modal open={ask} onClose={() => setAsk(false)} title="Bu siz ekaningizni tasdiqlang" width={400}
+        footer={<><Button onClick={() => setAsk(false)}>Bekor qilish</Button><Button variant="primary" disabled={!mine} loading={show.isPending} onClick={() => show.mutate(mine)}>Ko‘rish</Button></>}>
+        <form onSubmit={(e) => { e.preventDefault(); if (mine) show.mutate(mine); }}>
+          <Field label="O‘zingizning parolingiz" hint="Shu qurilmada 15 daqiqa qayta so‘ralmaydi">{(fid) => <Input id={fid} type="password" autoFocus autoComplete="current-password" value={mine} onChange={(e) => setMine(e.target.value)} />}</Field>
+        </form>
+      </Modal>
+    </div>
+  );
+}
+
+interface Account { id: string; email: string | null; phone: string | null; last_seen_at: string | null; telegram: boolean; telegram_name: string | null; has_password: boolean; devices: number; device: string | null; ip: string | null }
 
 function Staff() {
   const { members, branches } = useOrg();
@@ -547,6 +600,8 @@ function Staff() {
             </div>
             <div className="min-w-[190px] text-[13px]">
               <div className="break-all">{loginOf(amap.get(m.id)) || '—'}</div>
+              {m.role !== 'owner' && acc.data && <StaffPassword id={m.id} known={!!amap.get(m.id)?.has_password} />}
+              {amap.get(m.id)?.device && <div className="text-xs text-sub">{amap.get(m.id)!.device}{amap.get(m.id)!.devices > 1 && ` va yana ${amap.get(m.id)!.devices - 1} ta`}</div>}
               <div className="text-xs text-sub">{amap.get(m.id)?.last_seen_at ? `Oxirgi faollik: ${dmyhm(amap.get(m.id)!.last_seen_at!)}` : 'Oxirgi faollik: hali yo‘q'}</div>
             </div>
             {acc.data && <Badge tone={amap.get(m.id)?.telegram ? 'green' : 'gray'}>{amap.get(m.id)?.telegram ? `Telegram: ${amap.get(m.id)?.telegram_name ?? 'ulangan'}` : 'Telegram ulanmagan'}</Badge>}
@@ -580,7 +635,7 @@ function StaffModal({ m, account, branches, onClose }: { m?: Member; account?: A
     const isEmail = f.login.includes('@');
     return http.post('/api/staff', { full_name: f.full_name, email: isEmail ? f.login : '', phone: isEmail ? '' : f.login, password: f.password, role: f.role, color: f.color, all_branches: f.all_branches, branch_ids: f.branch_ids, permissions: f.permissions });
   }, { invalidate: ['staff-accounts'], success: 'Saqlandi', onDone: () => { void refresh(); onClose(); } });
-  const resetPw = useAction(() => http.post(`/api/staff/${m!.id}/password`, { password: newPw }), { success: 'Parol yangilandi', onDone: () => setNewPw('') });
+  const resetPw = useAction(() => http.post(`/api/staff/${m!.id}/password`, { password: newPw }), { invalidate: ['staff-accounts'], success: 'Parol yangilandi', onDone: () => setNewPw('') });
   const permOn = (p: Perm) => (p in f.permissions ? Boolean(f.permissions[p]) : roleDefault(f.role, p));
   const togglePerm = (p: Perm) => {
     const v = !permOn(p);
@@ -648,6 +703,7 @@ function StaffModal({ m, account, branches, onClose }: { m?: Member; account?: A
           </div>
         </div>
       </div>
+      {m && <div className="mt-4 border-t border-line pt-3"><div className="mb-2 text-[13px] font-medium text-sub">Kirib turgan qurilmalar</div><Devices base={`/api/staff/${m.id}/devices`} /></div>}
     </Modal>
   );
 }
