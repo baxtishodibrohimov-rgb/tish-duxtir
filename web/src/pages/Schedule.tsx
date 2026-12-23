@@ -445,7 +445,7 @@ function VisitPopover({ v, p, bal, top, right, onClose, onEdit, onCopy, onWorks 
       </div>
       <div className="flex items-center gap-1.5">
         {can('patients.edit', branch.id) && <button type="button" onClick={() => navigate(`/patients/${p.id}?tab=plans&quick=act${doc}`)} className={cx(BTN, 'bg-primary')}>Tezkor akt</button>}
-        {can('cashbox.edit', branch.id) && <button type="button" onClick={() => navigate(`/patients/${p.id}?tab=finance&pay=1${doc}`)} className={cx(BTN, 'bg-ok')}>To‘lov qabul qilish</button>}
+        {(can('cashbox.edit', branch.id) || can('cashbox.pay', branch.id)) && <button type="button" onClick={() => navigate(`/patients/${p.id}?tab=finance&pay=1${doc}`)} className={cx(BTN, 'bg-ok')}>To‘lov qabul qilish</button>}
         <span className="flex-1" />
         <button type="button" onClick={() => { onCopy(); setMsg('Nusxalandi — bo‘sh joyda o‘ng tugma → «Qo‘yish»'); }} aria-label="Nusxalash" title="Qabulni nusxalash (o‘ng tugma → Qo‘yish)" className="grid h-[30px] w-[30px] place-items-center rounded-md text-sub hover:bg-muted"><Copy size={16} /></button>
         <Link to={`/patients/${p.id}`} aria-label="Bemor kartasi" title="Bemor kartasi" className="grid h-[30px] w-[30px] place-items-center rounded-md !text-sub no-underline hover:bg-muted"><IdCard size={17} /></Link>

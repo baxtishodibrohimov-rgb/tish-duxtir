@@ -414,7 +414,7 @@ function FinanceTab({ p, s, openPay, payDoctor, onQuickAct, onBook }: { p: Patie
   const acts = useList<Act>('acts', { patient_id: p.id });
   const actIds = (acts.data ?? []).map((a) => a.id);
   const items = useList<ActItem>('act_items', { 'act_id.in': actIds }, { enabled: actIds.length > 0 });
-  const moves = useList<Move>('money_moves', { patient_id: p.id }, { enabled: can('cashbox.view') });
+  const moves = useList<Move>('money_moves', { patient_id: p.id }, { enabled: can('cashbox.view') || can('cashbox.pay') });
   const boxes = useList<Cashbox>('cashboxes', { archived: false });
   const bmap = byId(branches), cbmap = byId(boxes.data);
   const [sub, setSub] = useState<FinSub>('all');
@@ -436,6 +436,7 @@ function FinanceTab({ p, s, openPay, payDoctor, onQuickAct, onBook }: { p: Patie
   const doDelMove = useAction((m: Move) => db.remove('money_moves', m.id), { invalidate: ['money_moves', 'patients', 'cash'], success: 'To‘lov bekor qilindi', onDone: () => setDelMove(null) });
   const edit = can('patients.edit', branch.id);
   const cash = can('cashbox.edit', branch.id);
+  const canPay = cash || can('cashbox.pay', branch.id);
   const debt = s.billed - s.paid;
   const itemsOf = (id: string) => (items.data ?? []).filter((i) => i.act_id === id);
   const totalOf = (a: Act) => itemsOf(a.id).reduce((x, i) => x + i.qty * i.price, 0) - a.discount;
@@ -485,7 +486,7 @@ function FinanceTab({ p, s, openPay, payDoctor, onQuickAct, onBook }: { p: Patie
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-1.5">
         {edit && <button type="button" onClick={onQuickAct} className="inline-flex h-10 items-center gap-1.5 rounded-[3px] bg-primary px-3.5 text-[15px] text-white hover:bg-primary-hover"><Zap size={17} /> Tezkor akt yaratish</button>}
-        {cash && <button type="button" onClick={() => setPay({})} className="inline-flex h-10 items-center gap-1.5 rounded-[3px] bg-ok px-3.5 text-[15px] text-white hover:opacity-90"><ArrowDownToLine size={17} /> To‘lov qabul qilish</button>}
+        {canPay && <button type="button" onClick={() => setPay({})} className="inline-flex h-10 items-center gap-1.5 rounded-[3px] bg-ok px-3.5 text-[15px] text-white hover:opacity-90"><ArrowDownToLine size={17} /> To‘lov qabul qilish</button>}
         {cash && <button type="button" onClick={() => setPay({ refund: true })} aria-label="Pulni qaytarish" title="Pulni qaytarish" className="grid h-10 w-11 place-items-center rounded-[3px] bg-bad text-white hover:opacity-90"><ArrowUpFromLine size={18} /></button>}
         <div role="tablist" className="flex overflow-x-auto rounded-[3px] border border-line bg-white [scrollbar-width:none]">
           {SUBS.map(([k, l]) => (
@@ -645,7 +646,7 @@ function FinanceTab({ p, s, openPay, payDoctor, onQuickAct, onBook }: { p: Patie
                   {draft && <Button size="sm" onClick={() => setAddTo(a.id)}><Plus size={14} /> Xizmat</Button>}
                   {draft && <DiscountInput act={a} />}
                   {draft && <Button size="sm" variant="primary" disabled={!its.length} onClick={() => setClosing(a)}><Lock size={14} /> Aktni yopish</Button>}
-                  {a.status === 'closed' && cash && total > 0 && <Button size="sm" onClick={() => setPay({ act: a.id })}><Wallet size={14} /> To‘lov</Button>}
+                  {a.status === 'closed' && canPay && total > 0 && <Button size="sm" onClick={() => setPay({ act: a.id })}><Wallet size={14} /> To‘lov</Button>}
                   {a.status === 'closed' && <Button size="sm" variant="ghost" onClick={() => printAct(a)}><Printer size={14} /> Chop etish</Button>}
                   {a.status !== 'cancelled' && <Button size="sm" variant="ghost" className="ml-auto text-sub" onClick={() => setCancel(a)}>{draft ? 'O‘chirish' : 'Bekor qilish'}</Button>}
                 </div>
@@ -656,7 +657,7 @@ function FinanceTab({ p, s, openPay, payDoctor, onQuickAct, onBook }: { p: Patie
       </>}
 
       {addTo && <ServicePicker withTooth onClose={() => setAddTo(null)} onPick={(list) => addItems.mutate({ act: addTo, list })} />}
-      {pay && <PaymentModal patient={p} actId={pay.act} refund={pay.refund} defaultAmount={pay.refund ? 0 : Math.max(debt, 0)}
+      {pay && canPay && <PaymentModal patient={p} actId={pay.act} refund={pay.refund} defaultAmount={pay.refund ? 0 : Math.max(debt, 0)}
         doctorId={pay.act ? (acts.data ?? []).find((a) => a.id === pay.act)?.doctor_id ?? null : payDoctor ?? [...(acts.data ?? [])].filter((a) => a.status === 'closed').sort((x, y) => y.act_date.localeCompare(x.act_date))[0]?.doctor_id ?? null}
         onClose={() => setPay(null)} />}
       {closing && <CloseActModal act={closing} onClose={() => setClosing(null)} />}
@@ -727,7 +728,8 @@ function CloseActModal({ act, onClose }: { act: Act; onClose: () => void }) {
 }
 
 export function PaymentModal({ patient, actId, refund, defaultAmount, doctorId, onClose }: { patient: Patient; actId?: string; refund?: boolean; defaultAmount: number; doctorId?: string | null; onClose: () => void }) {
-  const { branch, members } = useOrg();
+  const { branch, members, can } = useOrg();
+  const anyDate = can('cashbox.edit', branch.id);   // faqat to'lov qabul qiladigan xodim — bugungi sana bilan
   const doctors = members.filter((m) => m.is_active && ['doctor', 'owner'].includes(m.role));
   const [doc, setDoc] = useState(doctorId ?? '');
   const boxes = useList<Cashbox>('cashboxes', { branch_id: branch.id, archived: false });
@@ -747,7 +749,7 @@ export function PaymentModal({ patient, actId, refund, defaultAmount, doctorId, 
       footer={<><Button onClick={onClose}>Bekor qilish</Button><Button variant="primary" loading={save.isPending} onClick={() => save.mutate(undefined)}>Saqlash</Button></>}>
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-end gap-3">
-          <Field label="Sana" className="w-[170px]">{(id) => <Input id={id} type="date" value={date} max={isoDate(new Date())} onChange={(e) => setDate(e.target.value)} />}</Field>
+          <Field label="Sana" className="w-[170px]">{(id) => <Input id={id} type="date" value={date} max={isoDate(new Date())} disabled={!anyDate} onChange={(e) => setDate(e.target.value)} />}</Field>
           <div className="pb-2 text-sm"><span className="text-sub">Bemor:</span> <b className="font-medium">{patient.full_name}</b></div>
         </div>
         {date !== isoDate(new Date()) && <span className="-mt-1.5 text-xs text-warn">To‘lov {dmy(date)} sanasi bilan yoziladi</span>}

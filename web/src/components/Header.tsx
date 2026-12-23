@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { CalendarDays, Users, Wallet, Package, ChartColumn, Settings, Building2, Check, User, LogOut, UserPlus, Clock3, Bell, X, ChevronDown, Plus, Pencil, FlaskConical, CloudDownload } from 'lucide-react';
+import { CalendarDays, Users, Wallet, Package, ChartColumn, Settings, Building2, Check, User, LogOut, UserPlus, Clock3, Bell, X, ChevronDown, Plus, Pencil, FlaskConical, CloudDownload, WalletCards } from 'lucide-react';
 import { Link, navigate, useLocation } from '@/lib/router';
-import { useAuth, ROLE_LABEL } from '@/lib/auth';
+import { useAuth, ROLE_LABEL, loginOf } from '@/lib/auth';
 import { useQuery } from '@tanstack/react-query';
 import { db, http } from '@/lib/api';
 import { daysLeftText, type LabAlert } from '@/lib/lab';
@@ -15,6 +15,7 @@ const NAV: { label: string; to: string; icon: typeof Users; perm: Perm | null }[
   { label: 'Jadval', to: '/', icon: CalendarDays, perm: 'schedule.view' },
   { label: 'Bemorlar', to: '/patients', icon: Users, perm: 'patients.view' },
   { label: 'Kassa', to: '/cashbox', icon: Wallet, perm: 'cashbox.view' },
+  { label: 'Hisobim', to: '/my', icon: WalletCards, perm: null },
   { label: 'Ombor', to: '/warehouse', icon: Package, perm: 'warehouse.view' },
   { label: 'Laboratoriya', to: '/lab', icon: FlaskConical, perm: 'patients.view' },
   { label: 'Hisobotlar', to: '/reports', icon: ChartColumn, perm: 'reports.view' },
@@ -50,6 +51,9 @@ export function Header() {
   const [ren, setRen] = useState<{ id: string; name: string } | null>(null);
   const renBranch = useAction(({ id, name }: { id: string; name: string }) => db.update('branches', id, { name }),
     { success: 'Filial nomi o‘zgartirildi', onDone: async () => { setRen(null); await refresh(); } });
+  const staff = me?.role === 'doctor' || me?.role === 'assistant';
+  const nav = NAV.filter((n) => (!n.perm || can(n.perm)) && (n.to !== '/my' || (staff && !can('cashbox.view'))));
+  const login = loginOf(user);
   const [menu, setMenu] = useState(false);
   const [brMenu, setBrMenu] = useState(false);
   const [quick, setQuick] = useState<'queue' | 'reminders' | null>(null);
@@ -127,7 +131,7 @@ export function Header() {
         </div>
 
         <nav className="hidden flex-wrap items-center gap-1 md:flex">
-          {NAV.filter((n) => !n.perm || can(n.perm)).map((n) => (
+          {nav.map((n) => (
             <Link key={n.to} to={n.to}
               className={cx('inline-flex h-[30px] items-center gap-1.5 rounded-[10px] px-2.5 text-sm font-medium whitespace-nowrap no-underline',
                 active(n.to) ? 'bg-nav !text-nav-fg' : '!text-sub hover:bg-muted hover:!text-fg')}>
@@ -157,18 +161,29 @@ export function Header() {
 
         <div ref={menuRef} className="relative">
           <button type="button" onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu}
-            aria-label={`Mening profilim: ${user?.full_name ?? ''}`} title={user?.full_name}
-            className="grid h-10 w-10 md:h-[30px] md:w-[30px] place-items-center rounded-full">
-            <span className="grid h-6 w-6 place-items-center rounded-full bg-nav text-xs font-semibold text-nav-fg">
+            aria-label={`Mening profilim: ${user?.full_name ?? ''}, login ${login}`} title={`${user?.full_name ?? ''} · ${login}`}
+            className="flex h-10 min-w-10 items-center justify-center gap-2 rounded-full md:h-9 md:min-w-[30px] xl:rounded-lg xl:px-1.5 xl:hover:bg-muted">
+            <span className="hidden max-w-[190px] flex-col items-end leading-tight xl:flex">
+              <span className="max-w-full truncate text-[13px] font-medium">{user?.full_name}</span>
+              <span className="max-w-full truncate text-[11px] text-sub">{me ? ROLE_LABEL[me.role] : ''} · {login}</span>
+            </span>
+            <span className="grid h-6 w-6 flex-none place-items-center rounded-full bg-nav text-xs font-semibold text-nav-fg">
               {initials(user?.full_name ?? '')}
             </span>
           </button>
           {menu && (
-            <div role="menu" className="absolute top-9 right-0 z-[60] w-[220px] rounded-xl border border-line bg-white p-1.5 shadow-pop">
+            <div role="menu" className="absolute top-9 right-0 z-[60] w-[250px] rounded-xl border border-line bg-white p-1.5 shadow-pop">
               <div className="mb-1 border-b border-line px-2.5 pt-2 pb-2.5">
                 <div className="text-sm font-semibold">{user?.full_name}</div>
                 <div className="text-xs text-sub">{me ? ROLE_LABEL[me.role] : ''}</div>
+                <div className="mt-1 text-xs break-all text-sub">Login: <b className="font-medium text-fg">{login}</b></div>
               </div>
+              {staff && (
+                <button role="menuitem" onClick={() => { setMenu(false); navigate('/my'); }}
+                  className="flex h-[34px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm hover:bg-muted">
+                  <WalletCards size={16} /> Mening hisobim
+                </button>
+              )}
               <button role="menuitem" onClick={() => { setMenu(false); navigate('/settings'); }}
                 className="flex h-[34px] w-full items-center gap-2 rounded-lg px-2.5 text-left text-sm hover:bg-muted">
                 <User size={16} /> Mening profilim
@@ -183,7 +198,7 @@ export function Header() {
       </div>
       {/* Telefon va kichik planshet: asosiy bo'limlar pastdagi panelda (barmoq bilan bosish qulay). */}
       <nav aria-label="Asosiy bo‘limlar" className="fixed inset-x-0 bottom-0 z-50 flex border-t border-line bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-2px_10px_rgba(7,18,30,.06)] md:hidden print:hidden">
-        {NAV.filter((n) => !n.perm || can(n.perm)).map((n) => {
+        {nav.map((n) => {
           const on = active(n.to);
           return (
             <Link key={n.to} to={n.to} aria-current={on ? 'page' : undefined}

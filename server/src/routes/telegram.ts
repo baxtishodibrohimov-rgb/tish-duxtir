@@ -182,6 +182,37 @@ export async function telegramRoutes(app: FastifyInstance) {
     });
   });
 
+  // O'z Telegramini ulash (profil). Kontragenti bor xodimda (shifokor, hamshira) hisobotlar ham shu chatga boradi.
+  app.get('/api/me/telegram', async (req) => {
+    const m = requireMember(req);
+    const r = await one<any>(pool, `
+      select coalesce(k.linked, u.telegram_id is not null) linked, coalesce(k.name, u.telegram_name) as name, k.linked is not null reports
+        from users u left join lateral (select bool_or(telegram_chat_id is not null) linked, max(telegram_name) as name from counterparties
+              where org_id = $2 and member_user_id = u.id and not archived) k on true where u.id = $1`, [m.user_id, m.org_id]);
+    return { enabled: enabled() && !!botUsername, ...r };
+  });
+
+  app.post('/api/me/telegram', async (req) => {
+    const m = requireMember(req);
+    if (!enabled() || !botUsername) throw bad('Telegram bot sozlanmagan (serverda TELEGRAM_BOT_TOKEN yo‘q)');
+    return tx(m.user_id, async (c) => {
+      const code = randomBytes(12).toString('base64url');
+      await c.query('delete from tg_link_codes where user_id = $1', [m.user_id]);
+      await c.query('insert into tg_link_codes (code, org_id, user_id, created_by) values ($1, $2, $3, $3)', [code, m.org_id, m.user_id]);
+      return { url: `https://t.me/${botUsername}?start=${code}` };
+    });
+  });
+
+  app.delete('/api/me/telegram', async (req) => {
+    const m = requireMember(req);
+    return tx(m.user_id, async (c) => {
+      await c.query('delete from tg_link_codes where user_id = $1', [m.user_id]);
+      await c.query('update users set telegram_id = null, telegram_name = null where id = $1', [m.user_id]);
+      await c.query('update counterparties set telegram_chat_id = null, telegram_name = null where org_id = $1 and member_user_id = $2', [m.org_id, m.user_id]);
+      return { ok: true };
+    });
+  });
+
   // Telegram webhook (CSRF tekshiruvidan ozod; Telegram yuboradigan maxfiy sarlavha bilan himoyalangan).
   app.post('/api/telegram/webhook', async (req) => {
     if (!enabled()) throw new HttpError(404, 'Topilmadi');
@@ -324,12 +355,18 @@ export async function telegramRoutes(app: FastifyInstance) {
         const code = text.split(/\s+/)[1];
         if (!code) { await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: 'Assalomu alaykum! Ulanish uchun klinikadan berilgan havolani bosing.\n/hisobot — joriy hisobot' }); return { ok: true }; }
         const r = await tx(null, async (c) => {
-          const l = await one<any>(c, 'delete from tg_link_codes where code = $1 and expires_at > now() returning org_id, counterparty_id', [code]);
+          const l = await one<any>(c, 'delete from tg_link_codes where code = $1 and expires_at > now() returning org_id, counterparty_id, user_id', [code]);
           if (!l) return null;
           const name = mm.from?.username ? `@${mm.from.username}` : mm.from?.first_name ?? null;
+          if (l.user_id) {
+            await c.query('update users set telegram_id = null, telegram_name = null where telegram_id = $1 and id <> $2', [chat, l.user_id]);
+            const u = await one<any>(c, 'update users set telegram_id = $2, telegram_name = $3 where id = $1 returning full_name as name', [l.user_id, chat, name]);
+            const k = await c.query('update counterparties set telegram_chat_id = $3, telegram_name = $4 where org_id = $1 and member_user_id = $2 and not archived', [l.org_id, l.user_id, chat, name]);
+            return { ...u, noReports: !k.rowCount };
+          }
           return one<any>(c, 'update counterparties set telegram_chat_id = $2, telegram_name = $3 where id = $1 returning name', [l.counterparty_id, chat, name]);
         });
-        await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: r ? `✅ Ulandingiz: ${r.name}\nEndi sizga pul berilganda shu yerga hisobot keladi.\n/hisobot — joriy hisobot` : 'Havola eskirgan yoki ishlatilgan. Klinikadan yangisini so‘rang.' });
+        await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: r?.noReports ? `✅ Ulandingiz: ${r.name}\nTelegramingiz Tish Duxtir akkauntingizga bog‘landi.` : r ? `✅ Ulandingiz: ${r.name}\nEndi sizga pul berilganda shu yerga hisobot keladi.\n/hisobot — joriy hisobot` : 'Havola eskirgan yoki ishlatilgan. Klinikadan yangisini so‘rang.' });
       } else if (/^\/?chaqiruv\b/i.test(text)) {
         const orgs = await many<any>(pool, 'select org_id from tg_chats where chat_id = $1 and recall', [chat]);
         if (!orgs.length) await tg('sendMessage', { chat_id: chat, reply_markup: NO_KB, text: 'Siz chaqiruv eslatmalarini oluvchi xodim sifatida belgilanmagansiz.' });

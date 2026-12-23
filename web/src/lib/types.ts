@@ -3,7 +3,7 @@ export type Role = 'owner' | 'doctor' | 'assistant' | 'admin' | 'curator' | 'sto
 export type Perm =
   | 'schedule.view' | 'schedule.edit'
   | 'patients.view' | 'patients.edit'
-  | 'cashbox.view' | 'cashbox.edit'
+  | 'cashbox.view' | 'cashbox.edit' | 'cashbox.pay'
   | 'warehouse.view' | 'warehouse.edit' | 'warehouse.admin'
   | 'reports.view' | 'settings.edit' | 'staff.manage';
 

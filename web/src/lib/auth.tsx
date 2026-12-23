@@ -1,14 +1,15 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { http, ApiError } from './api';
+import { phoneFmt } from './format';
 import type { Branch, Member, Org, Perm, Role, User } from './types';
 
 // server/src/perms.ts bilan bir xil.
 const ROLE_PERMS: Record<Role, Perm[] | 'all'> = {
   owner: 'all',
-  admin: ['schedule.view', 'schedule.edit', 'patients.view', 'patients.edit', 'cashbox.view', 'cashbox.edit', 'warehouse.view', 'reports.view'],
-  curator: ['schedule.view', 'patients.view', 'patients.edit', 'cashbox.view', 'cashbox.edit'],
-  doctor: ['schedule.view', 'schedule.edit', 'patients.view', 'patients.edit', 'warehouse.view'],
+  admin: ['schedule.view', 'schedule.edit', 'patients.view', 'patients.edit', 'cashbox.view', 'cashbox.edit', 'cashbox.pay', 'warehouse.view', 'reports.view'],
+  curator: ['schedule.view', 'patients.view', 'patients.edit', 'cashbox.view', 'cashbox.edit', 'cashbox.pay'],
+  doctor: ['schedule.view', 'schedule.edit', 'patients.view', 'patients.edit', 'cashbox.pay', 'warehouse.view'],
   assistant: ['schedule.view', 'patients.view', 'warehouse.view'],
   storekeeper: ['warehouse.view', 'warehouse.edit', 'warehouse.admin'],
 };
@@ -17,14 +18,19 @@ export const ROLE_LABEL: Record<Role, string> = {
   owner: 'Egasi', doctor: 'Shifokor', assistant: 'Assistent', admin: 'Administrator', curator: 'Kurator', storekeeper: 'Omborchi',
 };
 
+// «Xodimlarni boshqarish» ro'yxatda yo'q: login, parol va huquqlarni faqat egasi boshqaradi.
 export const ALL_PERMS: { key: Perm; label: string }[] = [
   { key: 'schedule.view', label: 'Jadvalni ko‘rish' }, { key: 'schedule.edit', label: 'Jadvalga yozish' },
   { key: 'patients.view', label: 'Bemorlarni ko‘rish' }, { key: 'patients.edit', label: 'Bemorlarni tahrirlash' },
-  { key: 'cashbox.view', label: 'Kassani ko‘rish' }, { key: 'cashbox.edit', label: 'Kassa amallari' },
+  { key: 'cashbox.pay', label: 'Bemordan to‘lov qabul qilish' },
+  { key: 'cashbox.view', label: 'Umumiy kassani ko‘rish' }, { key: 'cashbox.edit', label: 'Kassa amallari' },
   { key: 'warehouse.view', label: 'Omborni ko‘rish' }, { key: 'warehouse.edit', label: 'Nakladnoylar' },
   { key: 'warehouse.admin', label: 'Ombor sozlamalari' }, { key: 'reports.view', label: 'Hisobotlar' },
-  { key: 'settings.edit', label: 'Klinika sozlamalari' }, { key: 'staff.manage', label: 'Xodimlarni boshqarish' },
+  { key: 'settings.edit', label: 'Klinika sozlamalari' },
 ];
+
+/** Akkauntning logini: email yoki telefon. */
+export const loginOf = (u: { email: string | null; phone: string | null } | null | undefined) => u?.email ?? phoneFmt(u?.phone);
 
 export function roleDefault(role: Role, p: Perm) {
   const d = ROLE_PERMS[role];
@@ -90,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setBranch: (id) => { setBranchId(id); try { localStorage.setItem(BRANCH_KEY, id); } catch { /* yo'q */ } },
       can: (p, bid) => {
         if (!member) return false;
+        if (p === 'staff.manage') return member.role === 'owner';
         const ok = member.role === 'owner' ? true : p in member.permissions ? Boolean(member.permissions[p]) : roleDefault(member.role, p);
         if (!ok) return false;
         return !bid || branches.some((b) => b.id === bid);

@@ -6,6 +6,7 @@ import { tx, one, many, type Db } from './db.js';
 import { requireMember } from './auth.js';
 import { can, type MemberCtx, type Perm } from './perms.js';
 import { bad, forbidden, notFound } from './errors.js';
+import { UUID, payOnly, checkPayOnly } from './payments.js';
 import { notifyPayout } from './routes/telegram.js';
 
 interface Resource {
@@ -171,7 +172,7 @@ async function warehouseBranch(c: Db, whId: unknown): Promise<string | null> {
 }
 
 /** Yozuv uchun ruxsatni tekshiradi (filial bilan). */
-async function checkWrite(c: Db, m: MemberCtx, res: Resource, row: Record<string, any>) {
+async function checkWrite(c: Db, m: MemberCtx, res: Resource, row: Record<string, any>, insert = false) {
   let branch: string | null = null;
   if (res.scope === 'branch') branch = row.branch_id ?? null;
   if (res.table === 'stock_docs') branch = await warehouseBranch(c, row.warehouse_id);
@@ -179,6 +180,8 @@ async function checkWrite(c: Db, m: MemberCtx, res: Resource, row: Record<string
     const cb = await one<{ branch_id: string; org_id: string }>(c, 'select branch_id, org_id from cashboxes where id = $1', [row.cashbox_id]);
     if (!cb || cb.org_id !== m.org_id) throw bad('Kassa topilmadi');
     branch = cb.branch_id;
+    // Faqat «To'lov qabul qilish» huquqi bor xodim: yangi bemor to'lovi yozadi, o'zgartira va o'chira olmaydi.
+    if (insert && payOnly(m, branch)) { await checkPayOnly(c, row); return; }
   }
   const ok = (res.write && can(m, res.write, branch)) || (res.extraWrite && res.extraWrite.when(row) && can(m, res.extraWrite.perm));
   if (!ok) throw forbidden();
@@ -253,7 +256,9 @@ export async function registerCrud(app: FastifyInstance) {
   app.get<{ Params: { name: string }; Querystring: Record<string, string> }>('/api/r/:name', async (req) => {
     const m = requireMember(req);
     const res = getRes(req.params.name);
-    if (res.read && !can(m, res.read)) throw forbidden();
+    // To'lov qabul qiladigan xodim bitta bemorning to'lovlarini ko'radi, umumiy kassani — yo'q.
+    const onePatient = res.table === 'money_moves' && can(m, 'cashbox.pay') && UUID.test(String(req.query['f.patient_id'] ?? ''));
+    if (res.read && !can(m, res.read) && !onePatient) throw forbidden();
     return tx(m.user_id, async (c) => {
       const params: unknown[] = [];
       const where = buildWhere(m, res, req.query, params);
@@ -289,7 +294,7 @@ export async function registerCrud(app: FastifyInstance) {
           await parentRow(c, m, res, row[res.parent!.fk]);
         } else {
           row.org_id = m.org_id;
-          await checkWrite(c, m, res, row);
+          await checkWrite(c, m, res, row, true);
         }
         await checkRefs(c, m, res, row);
         if (['patients', 'visits', 'acts', 'treatment_records', 'time_reservations'].includes(res.table)) row.created_by = m.user_id;

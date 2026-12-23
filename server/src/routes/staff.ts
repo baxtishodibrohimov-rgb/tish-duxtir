@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { tx, one } from '../db.js';
-import { requireMember, hashPassword, normalizePhone } from '../auth.js';
+import { tx, one, many } from '../db.js';
+import { requireMember, hashPassword, parseLogin, setLogin } from '../auth.js';
 import { can, PERMS, ROLES, type Perm } from '../perms.js';
 import { bad, forbidden, notFound } from '../errors.js';
 
@@ -31,14 +31,39 @@ const Update = z.object({
 });
 
 export async function staffRoutes(app: FastifyInstance) {
+  // Akkauntlar holati (faqat egasi): login, Telegram, oxirgi faollik. Parol hech qachon qaytarilmaydi.
+  app.get('/api/staff', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'staff.manage')) throw forbidden();
+    return tx(m.user_id, (c) => many(c, `
+      select mm.id, u.email, u.phone, u.last_seen_at, coalesce(k.linked, u.telegram_id is not null) telegram, coalesce(k.name, u.telegram_name) telegram_name
+        from members mm join users u on u.id = mm.user_id
+        left join lateral (select bool_or(telegram_chat_id is not null) linked, max(telegram_name) name from counterparties
+                            where org_id = mm.org_id and member_user_id = mm.user_id and not archived) k on true
+       where mm.org_id = $1`, [m.org_id]));
+  });
+
+  // Xodim loginini almashtirish (faqat egasi). Egasi o'zinikini profilida, joriy parol bilan o'zgartiradi.
+  app.post<{ Params: { id: string } }>('/api/staff/:id/login', async (req) => {
+    const m = requireMember(req);
+    if (!can(m, 'staff.manage')) throw forbidden();
+    const b = z.object({ login: z.string().trim().min(3) }).parse(req.body);
+    return tx(m.user_id, async (c) => {
+      const cur = await one<any>(c, 'select user_id, role from members where id = $1 and org_id = $2', [req.params.id, m.org_id]);
+      if (!cur) throw notFound();
+      if (cur.role === 'owner') throw bad('Egasining logini «Mening profilim»da o‘zgartiriladi');
+      await setLogin(c, cur.user_id, b.login);
+      return { ok: true };
+    });
+  });
+
   app.post('/api/staff', async (req) => {
     const m = requireMember(req);
     if (!can(m, 'staff.manage')) throw forbidden();
     const b = Create.parse(req.body);
     if (!b.email && !b.phone) throw bad('Email yoki telefon kiriting');
     return tx(m.user_id, async (c) => {
-      const email = b.email ? b.email.toLowerCase() : null;
-      const phone = b.phone ? normalizePhone(b.phone) : null;
+      const { email, phone } = parseLogin(b.email || b.phone || '');
       // Foydalanuvchi boshqa klinikada bo'lsa — mavjud akkauntga biriktiramiz.
       let u = await one<any>(c, 'select id from users where ($1::text is not null and lower(email) = $1) or ($2::text is not null and phone = $2)', [email, phone]);
       if (!u) {
@@ -73,7 +98,7 @@ export async function staffRoutes(app: FastifyInstance) {
     });
   });
 
-  // Xodim parolini tiklash (egasi yoki xodimlarni boshqaruvchi).
+  // Xodim parolini tiklash (faqat egasi).
   app.post<{ Params: { id: string }; Body: { password: string } }>('/api/staff/:id/password', async (req) => {
     const m = requireMember(req);
     if (!can(m, 'staff.manage')) throw forbidden();

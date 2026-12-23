@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy, Send, Unlink } from 'lucide-react';
+import { Send, Unlink } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { http } from '@/lib/api';
 import { useAction, useList } from '@/lib/hooks';
 import type { Counterparty } from '@/lib/types';
-import { Button, Modal } from './ui';
+import { TelegramLinkModal } from './TelegramLinkModal';
 
 /**
  * Kontragent kartasidagi Telegram: ulangan bo'lsa — nomi va "uzish", aks holda "Telegramni ulash" (bir martalik havola).
@@ -32,18 +32,8 @@ export function TelegramLink({ cpId }: { cpId: string }) {
         <button type="button" disabled={gen.isPending} onClick={() => gen.mutate(undefined)} className={`${BTN} border-[#38bdf8] bg-white text-[#0284c7] hover:bg-[#f0f9ff]`}><Send size={14} /> Telegramni ulash</button>
       )}
       {url && (
-        <Modal open onClose={() => { setUrl(null); void cp.refetch(); }} title="Telegramni ulash" width={480}
-          footer={<Button variant="primary" onClick={() => { setUrl(null); void cp.refetch(); }}>Tayyor</Button>}>
-          <div className="flex flex-col gap-3 text-sm">
-            <p className="m-0">Shu havolani <b>{k.name}</b>ga yuboring (yoki uning telefonida oching). U havolani bosib, botda <b>«Start»</b>ni bossa — ulanadi.</p>
-            <div className="flex gap-2">
-              <input readOnly value={url} aria-label="Havola" onFocus={(e) => e.target.select()} className="h-10 min-w-0 flex-1 rounded-lg border border-line bg-surface px-2 text-sm" />
-              <Button onClick={() => void navigator.clipboard?.writeText(url)}><Copy size={14} /> Nusxa</Button>
-            </div>
-            <a href={url} target="_blank" rel="noreferrer" className="self-start font-medium">Telegramda ochish →</a>
-            <span className="text-xs text-sub">Havola 7 kun amal qiladi va faqat bir marta ishlaydi.</span>
-          </div>
-        </Modal>
+        <TelegramLinkModal url={url} onClose={() => { setUrl(null); void cp.refetch(); }}
+          text={<>Shu havolani <b>{k.name}</b>ga yuboring (yoki uning telefonida oching). U havolani bosib, botda <b>«Start»</b>ni bossa — ulanadi.</>} />
       )}
     </>
   );

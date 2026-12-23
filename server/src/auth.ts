@@ -1,9 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
-import { pool, one, many } from './db.js';
+import { pool, one, many, type Db } from './db.js';
 import { config } from './config.js';
-import { HttpError } from './errors.js';
+import { HttpError, bad } from './errors.js';
 import type { MemberCtx } from './perms.js';
 
 export const COOKIE = 'td_session';
@@ -21,6 +21,26 @@ export function normalizePhone(p: string): string {
   const d = p.replace(/\D/g, '');
   if (d.length === 9) return '998' + d;
   return d;
+}
+
+/** Login — bitta email yoki telefon. Noto'g'ri bo'lsa tushunarli xato. */
+export function parseLogin(login: string): { email: string | null; phone: string | null } {
+  const s = login.trim();
+  if (s.includes('@')) {
+    if (!z.string().email().max(200).safeParse(s).success) throw bad('Email noto‘g‘ri yozilgan');
+    return { email: s.toLowerCase(), phone: null };
+  }
+  const phone = normalizePhone(s);
+  if (!/^[+\d\s()-]+$/.test(s) || !/^\d{11,15}$/.test(phone)) throw bad('Telefon raqamini to‘liq yozing, masalan +998 90 123 45 67');
+  return { email: null, phone };
+}
+
+/** Loginni almashtirish: eski email/telefon o'rniga yangisi yoziladi. */
+export async function setLogin(c: Db | typeof pool, userId: string, login: string) {
+  const { email, phone } = parseLogin(login);
+  const busy = await one(c, 'select 1 from users where id <> $1 and (($2::text is not null and lower(email) = $2) or ($3::text is not null and phone = $3))', [userId, email, phone]);
+  if (busy) throw bad('Bu login band — boshqa email yoki telefon yozing');
+  await c.query('update users set email = $2, phone = $3 where id = $1', [userId, email, phone]);
 }
 
 export const hashPassword = (p: string) => bcrypt.hash(p, 11);
@@ -53,6 +73,8 @@ export async function registerAuth(app: FastifyInstance) {
         'select id, full_name, email, phone, avatar_url, token_version, is_active from users where id = $1', [p.uid]);
       if (!u || !u.is_active || u.token_version !== p.tv) return;
       req.user_ = { id: u.id, full_name: u.full_name, email: u.email, phone: u.phone, avatar_url: u.avatar_url };
+      // Oxirgi faollik: ko'pi bilan 5 daqiqada bir marta yoziladi, javobni kutdirmaydi.
+      void pool.query(`update users set last_seen_at = now() where id = $1 and (last_seen_at is null or last_seen_at < now() - interval '5 minutes')`, [u.id]).catch(() => {});
       const orgHeader = req.headers['x-org-id'];
       req.member = await loadMember(u.id, typeof orgHeader === 'string' && orgHeader ? orgHeader : undefined);
     } catch { /* yaroqsiz token — mehmon sifatida davom etadi */ }
@@ -94,7 +116,7 @@ export async function registerAuth(app: FastifyInstance) {
   });
 
   const PwBody = z.object({ current: z.string().min(1), next: z.string().min(8, 'Parol kamida 8 belgi') });
-  app.post('/api/auth/password', async (req, reply) => {
+  app.post('/api/auth/password', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req, reply) => {
     const u = requireUser(req);
     const { current, next } = PwBody.parse(req.body);
     const row = await one<any>(pool, 'select password_hash, token_version from users where id = $1', [u.id]);
@@ -103,6 +125,16 @@ export async function registerAuth(app: FastifyInstance) {
       'update users set password_hash = $2, token_version = token_version + 1 where id = $1 returning token_version',
       [u.id, await hashPassword(next)]);
     setSession(reply, u.id, r.token_version);
+    return { ok: true };
+  });
+
+  // Loginni o'zi o'zgartirish: joriy parol bilan tasdiqlanadi.
+  app.post('/api/auth/login-change', { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } }, async (req) => {
+    const u = requireUser(req);
+    const b = z.object({ current: z.string().min(1, 'Joriy parolni kiriting'), login: z.string().trim().min(3) }).parse(req.body);
+    const row = await one<any>(pool, 'select password_hash from users where id = $1', [u.id]);
+    if (!row || !(await bcrypt.compare(b.current, row.password_hash))) throw new HttpError(400, 'Joriy parol noto‘g‘ri');
+    await setLogin(pool, u.id, b.login);
     return { ok: true };
   });
 

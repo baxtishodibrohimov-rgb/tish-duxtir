@@ -18,9 +18,9 @@ export interface LedgerRow {
 export interface Ledger { start: string; rows: LedgerRow[]; unlinked: { user_id: string; name: string; accrued: number }[] }
 const KIND_LABEL: Record<StaffKind, { one: string; many: string }> = { doctor: { one: 'Shifokor', many: 'Shifokorlar' }, assistant: { one: 'Hamshira', many: 'Hamshiralar' } };
 
-export function useLedger(kind: StaffKind) {
+export function useLedger(kind: StaffKind, enabled = true) {
   const { branch } = useOrg();
-  return useQuery({ queryKey: ['ledger', kind, branch.id], queryFn: () => http.get<Ledger>(`/api/staff-ledger?branch_id=${branch.id}&kind=${kind}`) });
+  return useQuery({ queryKey: ['ledger', kind, branch.id], enabled, queryFn: () => http.get<Ledger>(`/api/staff-ledger?branch_id=${branch.id}&kind=${kind}`) });
 }
 
 /** Shifokorlar / Hamshiralar: eski qoldiq, hisoblangan (avtomatik), berilgan, qarz. */
@@ -94,12 +94,14 @@ interface Detail {
 const monthRange = (ym: string) => { const [y, m] = ym.split('-').map(Number); return { from: `${ym}-01`, to: isoDate(new Date(y!, m!, 0)) }; };
 
 /** Shifokor / hamshira kartasi: oy bo'yicha hisoblangan va berilgan pul, jami qarz, pul berish. */
-export function StaffProfile({ id, kind, onBack }: { id: string; kind: StaffKind; onBack: () => void }) {
-  const { branch, can, members } = useOrg();
+export function StaffProfile({ id = '', kind, onBack, mine }: { id?: string; kind: StaffKind; onBack?: () => void; mine?: boolean }) {
+  const { branch, can: canDo, members } = useOrg();
+  const can: typeof canDo = (p, b) => !mine && canDo(p, b);   // «Mening hisobim» — faqat ko'rish
   const [ym, setYm] = useState(() => isoDate(new Date()).slice(0, 7));
   const { from, to } = monthRange(ym);
-  const led = useLedger(kind);
-  const q = useQuery({ queryKey: ['ledger', 'detail', id, branch.id, from, to], queryFn: () => http.get<Detail>(`/api/staff-ledger/${id}?branch_id=${branch.id}&from=${from}&to=${to}`) });
+  const led = useLedger(kind, !mine);
+  const q = useQuery({ queryKey: ['ledger', 'detail', id, branch.id, from, to], enabled: !mine, queryFn: () => http.get<Detail>(`/api/staff-ledger/${id}?branch_id=${branch.id}&from=${from}&to=${to}`) });
+  const own = useQuery({ queryKey: ['ledger', 'mine', branch.id, from, to], enabled: !!mine, queryFn: () => http.get<{ detail: Detail | null; sum: LedgerRow | null }>(`/api/my-ledger?branch_id=${branch.id}&from=${from}&to=${to}`) });
   const boxes = useList<Cashbox>('cashboxes', { branch_id: branch.id, archived: false });
   const [pay, setPay] = useState<{ date: string; amt: string; note: string; box: string } | null>(null);
   const save = useAction(() => {
@@ -108,8 +110,9 @@ export function StaffProfile({ id, kind, onBack }: { id: string; kind: StaffKind
     return db.insert('money_moves', { kind: 'expense', cashbox_id: pay!.box || boxes.data?.[0]?.id, amount, counterparty_id: id, note: pay!.note.trim() || 'Ish haqi', moved_at: movedAt(pay!.date) });
   }, { invalidate: ['ledger', 'money_moves', 'cash'], success: 'Pul berildi', onDone: () => setPay(null) });
   const link = useAction((uid: string) => db.update('counterparties', id, { member_user_id: uid || null }), { invalidate: ['ledger', 'counterparties'], success: 'Saqlandi' });
-  const d = q.data;
-  const sum = led.data?.rows.find((r) => r.id === id);
+  const d = mine ? own.data?.detail : q.data;
+  const sum = mine ? own.data?.sum : led.data?.rows.find((r) => r.id === id);
+  if (own.data && !own.data.detail) return <Card className="p-6 text-sm text-sub">Sizga hali hisob ochilmagan. Klinika rahbaridan «Kontragentlar»da sizni xodim sifatida bog‘lashni so‘rang.</Card>;
   if (!d || !sum) return <PageLoader />;
   const isDoc = d.type === 'doctor';
   const mAcc = d.lines.reduce((a, l) => a + (isDoc ? Number(l.share) : Number(l.daily_rate) + Number(l.lunch)), 0) + d.invoices.filter((i) => i.inv_date >= d.start).reduce((a, i) => a + i.amount, 0);
@@ -141,14 +144,14 @@ export function StaffProfile({ id, kind, onBack }: { id: string; kind: StaffKind
             </select>
           </label>
         )}
-        <TelegramLink cpId={id} />
+        {!mine && <TelegramLink cpId={id} />}
         <Button size="sm" onClick={exportXls}><Download size={14} /> Excel</Button>
-        <button type="button" onClick={onBack} aria-label="Ro‘yxatga qaytish" className="grid h-9 w-9 place-items-center rounded border border-line text-sub"><X size={16} /></button>
+        {onBack && <button type="button" onClick={onBack} aria-label="Ro‘yxatga qaytish" className="grid h-9 w-9 place-items-center rounded border border-line text-sub"><X size={16} /></button>}
       </div>
       {!d.member_user_id && <div className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">Dasturdagi xodim tanlanmagan — avtomatik hisob yozilmaydi. Yuqoridan xodimni tanlang.</div>}
 
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
-        {([['Eski qoldiq', sum.old_balance, 'text-sub', `${dmy(d.start)} gacha`], ['Hisoblangan', sum.accrued, 'text-fg', `${dmy(d.start)} dan`], ['Berilgan', sum.paid, 'text-ok', `${dmy(d.start)} dan`], ['Qarz', sum.debt, sum.debt > 0 ? 'text-bad' : 'text-fg', 'hozir']] as const).map(([l, v, tone, hint]) => (
+        {([['Eski qoldiq', sum.old_balance, 'text-sub', `${dmy(d.start)} gacha`], ['Hisoblangan', sum.accrued, 'text-fg', `${dmy(d.start)} dan`], ['Berilgan', sum.paid, 'text-ok', `${dmy(d.start)} dan`], [mine ? 'Klinika sizga qarz' : 'Qarz', sum.debt, sum.debt > 0 ? 'text-bad' : 'text-fg', 'hozir']] as const).map(([l, v, tone, hint]) => (
           <Card key={l} className="flex flex-col gap-1 p-3 md:p-4"><span className="text-sm text-sub">{l} <span className="text-xs">· {hint}</span></span><b className={cx('text-xl tabular-nums', tone)}>{money(v)} so‘m</b></Card>
         ))}
       </div>

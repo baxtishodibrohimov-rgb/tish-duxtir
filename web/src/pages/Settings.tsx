@@ -3,14 +3,15 @@ import { BellRing, Camera, Download, Menu, Palette, Pencil, Plus, Trash2, User, 
 import { CAT_ICONS, CatIconSvg } from '@/components/WorksWizard';
 import { WorkMaterials } from '@/components/WorkMaterials';
 import { RecallSettings } from './RecallSettings';
+import { TelegramLinkModal } from '@/components/TelegramLinkModal';
 import { AgentSettings } from './AgentSettings';
 import { UpdateSettings } from './UpdateSettings';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { useOrg, ROLE_LABEL, ALL_PERMS, roleDefault } from '@/lib/auth';
+import { useOrg, ROLE_LABEL, ALL_PERMS, roleDefault, loginOf } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
-import { dmy, hm, initials, isoDate, money, phoneFmt } from '@/lib/format';
+import { dmy, hm, dmyhm, initials, isoDate, money } from '@/lib/format';
 import { useQueryParam, useTitle } from '@/lib/router';
 import type { Brand, Branch, CalcCard, CatIcon, WorkMatGroup, Member, PatientStatus, Perm, PriceCategory, PriceItem, Product, Role, Room } from '@/lib/types';
 import { Badge, Button, Card, Confirm, Empty, Field, Input, Modal, PageLoader, Select, Switch, Toggle, cx } from '@/components/ui';
@@ -27,7 +28,7 @@ export function Settings() {
     { key: 'schedule', label: 'Jadval', icon: CalendarDays, show: can('settings.edit') || can('schedule.edit') },
     { key: 'price', label: 'Prays', icon: ListOrdered, show: can('settings.edit') },
     { key: 'works', label: 'Bajarilgan ish', icon: ToothIcon, show: can('settings.edit') || can('warehouse.admin') },
-    { key: 'salary', label: 'Maosh', icon: Banknote, show: can('staff.manage') },
+    { key: 'salary', label: 'Maosh', icon: Banknote, show: can('settings.edit') },
     { key: 'statuses', label: 'Bemor statuslari', icon: Tag, show: can('settings.edit') },
     { key: 'recall', label: 'Bemor chaqirish', icon: BellRing, show: can('settings.edit') },
     { key: 'agent', label: 'Rasm agenti', icon: Camera, show: can('settings.edit') },
@@ -104,10 +105,11 @@ function Profile() {
       <div className="flex flex-col gap-0.5"><h2 className="m-0 text-lg font-semibold">Mening profilim</h2><span className="text-[13px] text-sub">Faqat sizga tegishli sozlamalar. Har bir xodim o‘zinikini o‘zgartiradi.</span></div>
       <Group title="Shaxsiy ma’lumotlar">
         <Item label="Familiya va ism"><input aria-label="Familiya va ism" className={SIN} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name.trim() && name !== user?.full_name && save.mutate(undefined)} /></Item>
-        <Item label="Login" hint="Tizimga kirish uchun. O‘zgartirish uchun klinika rahbariga murojaat qiling"><input aria-label="Login" className={SIN} value={user?.email ?? phoneFmt(user?.phone)} disabled /></Item>
         <Item label="Lavozim"><span className="text-[15px]">{ROLE_LABEL[me.role]}</span></Item>
       </Group>
-      <Group title="Xavfsizlik">
+      <LoginGroup />
+      <MyTelegram />
+      <Group title="Parol">
         <Item label="Joriy parol"><input type="password" aria-label="Joriy parol" autoComplete="current-password" className={SIN} value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Item>
         <Item label="Yangi parol" hint="Kamida 8 belgi"><input type="password" aria-label="Yangi parol" autoComplete="new-password" className={SIN} value={pw.next} onChange={(e) => setPw({ ...pw, next: e.target.value })} /></Item>
         <Item label="Yangi parolni takrorlang"><input type="password" aria-label="Yangi parolni takrorlang" autoComplete="new-password" className={SIN} value={pw.again} onChange={(e) => setPw({ ...pw, again: e.target.value })} /></Item>
@@ -464,8 +466,60 @@ const ROLE_TABS: { key: Role | ''; label: string }[] = [
 ];
 const COLORS = ['#0ea5e9', '#8b5cf6', '#f97316', '#10b981', '#ef4444', '#eab308', '#ec4899', '#14b8a6', '#6366f1', '#64748b'];
 
+/** Shu akkauntning logini va uni almashtirish (joriy parol bilan). */
+function LoginGroup() {
+  const { user, refresh } = useOrg();
+  const [f, setF] = useState<{ login: string; current: string } | null>(null);
+  const save = useAction(() => http.post('/api/auth/login-change', f!), { success: 'Login o‘zgartirildi. Keyingi safar yangi login bilan kiring', onDone: () => { setF(null); void refresh(); } });
+  return (
+    <Group title="Login">
+      <Item label="Siz shu login bilan kirgansiz" hint="Email yoki telefon raqami">
+        <span className="flex flex-wrap items-center justify-end gap-2"><b className="font-medium break-all">{loginOf(user)}</b>
+          {!f && <Button size="sm" onClick={() => setF({ login: '', current: '' })}><Pencil size={13} /> O‘zgartirish</Button>}</span>
+      </Item>
+      {f && <form onSubmit={(e) => { e.preventDefault(); save.mutate(undefined); }}>
+        <Item label="Yangi login" hint="Eski login ishlamay qoladi"><input aria-label="Yangi login" autoFocus autoComplete="off" placeholder="+998 90 123 45 67 yoki email" className={SIN} value={f.login} onChange={(e) => setF({ ...f, login: e.target.value })} /></Item>
+        <Item label="Joriy parol" hint="O‘zingiz ekaningizni tasdiqlash uchun"><input type="password" aria-label="Loginni tasdiqlash uchun joriy parol" autoComplete="current-password" className={SIN} value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Item>
+        <div className="flex justify-end gap-2 py-2.5">
+          <Button size="sm" variant="ghost" onClick={() => setF(null)}>Bekor qilish</Button>
+          <Button size="sm" variant="primary" type="submit" loading={save.isPending} disabled={f.login.trim().length < 3 || !f.current}>Loginni saqlash</Button>
+        </div>
+      </form>}
+    </Group>
+  );
+}
+
+/** O'z Telegramini ulash / uzish. */
+function MyTelegram() {
+  const q = useQuery({ queryKey: ['me-telegram'], queryFn: () => http.get<{ enabled: boolean; linked: boolean; name: string | null; reports: boolean }>('/api/me/telegram') });
+  const [url, setUrl] = useState<string | null>(null);
+  const [ask, setAsk] = useState(false);
+  const gen = useAction(() => http.post<{ url: string }>('/api/me/telegram'), { onDone: (r) => setUrl(r.url) });
+  const unlink = useAction(() => http.del('/api/me/telegram'), { success: 'Telegram uzildi', onDone: () => { setAsk(false); void q.refetch(); } });
+  const t = q.data;
+  if (!t) return null;
+  return (
+    <Group title="Telegram">
+      <Item label={t.linked ? 'Ulangan' : 'Ulanmagan'} hint={t.reports ? 'Hisobotlar va berilgan pul haqida xabar shu Telegramga boradi' : 'Telegramingiz shu akkauntga bog‘lanadi'}>
+        <span className="flex flex-wrap items-center justify-end gap-2">
+          {t.linked && <Badge tone="green">{t.name ?? 'Ulangan'}</Badge>}
+          {t.linked ? <Button size="sm" onClick={() => setAsk(true)}>Uzish</Button>
+            : t.enabled ? <Button size="sm" variant="primary" loading={gen.isPending} onClick={() => gen.mutate(undefined)}>Telegramni ulash</Button>
+              : <span className="text-xs text-sub">Bot sozlanmagan</span>}
+        </span>
+      </Item>
+      {url && <TelegramLinkModal url={url} text={<>Havolani o‘z telefoningizda oching va botda <b>«Start»</b>ni bosing. Havolani boshqa odamga bermang.</>} onClose={() => { setUrl(null); void q.refetch(); }} />}
+      <Confirm open={ask} yes="Uzish" text="Telegram uzilsinmi? Hisobotlar bu Telegramga boshqa bormaydi." loading={unlink.isPending} onNo={() => setAsk(false)} onYes={() => unlink.mutate(undefined)} />
+    </Group>
+  );
+}
+
+interface Account { id: string; email: string | null; phone: string | null; last_seen_at: string | null; telegram: boolean; telegram_name: string | null }
+
 function Staff() {
   const { members, branches } = useOrg();
+  const acc = useQuery({ queryKey: ['staff-accounts'], queryFn: () => http.get<Account[]>('/api/staff') });
+  const amap = byId(acc.data);
   const [role, setRole] = useState<Role | ''>('');
   const [open, setOpen] = useState<Member | 'new' | null>(null);
   const bmap = byId(branches);
@@ -491,6 +545,11 @@ function Staff() {
               <div className="font-medium">{m.full_name}</div>
               <div className="text-xs text-sub">{ROLE_LABEL[m.role]}{!m.is_active && ' · faol emas'}</div>
             </div>
+            <div className="min-w-[190px] text-[13px]">
+              <div className="break-all">{loginOf(amap.get(m.id)) || '—'}</div>
+              <div className="text-xs text-sub">{amap.get(m.id)?.last_seen_at ? `Oxirgi faollik: ${dmyhm(amap.get(m.id)!.last_seen_at!)}` : 'Oxirgi faollik: hali yo‘q'}</div>
+            </div>
+            {acc.data && <Badge tone={amap.get(m.id)?.telegram ? 'green' : 'gray'}>{amap.get(m.id)?.telegram ? `Telegram: ${amap.get(m.id)?.telegram_name ?? 'ulangan'}` : 'Telegram ulanmagan'}</Badge>}
             <div className="flex flex-wrap gap-1">
               {m.role === 'owner' || m.all_branches ? <Badge tone="blue">Barcha filiallar</Badge>
                 : m.branch_ids.map((b) => <Badge key={b}>{bmap.get(b)?.name ?? '—'}</Badge>)}
@@ -499,12 +558,12 @@ function Staff() {
           </div>
         ))}
       </Card>
-      {open && <StaffModal m={open === 'new' ? undefined : open} branches={branches} onClose={() => setOpen(null)} />}
+      {open && <StaffModal key={acc.data ? 'ok' : 'wait'} m={open === 'new' ? undefined : open} account={open === 'new' ? undefined : amap.get(open.id)} branches={branches} onClose={() => setOpen(null)} />}
     </div>
   );
 }
 
-function StaffModal({ m, branches, onClose }: { m?: Member; branches: Branch[]; onClose: () => void }) {
+function StaffModal({ m, account, branches, onClose }: { m?: Member; account?: Account; branches: Branch[]; onClose: () => void }) {
   const { refresh, branch } = useOrg();
   const [f, setF] = useState({
     full_name: m?.full_name ?? '', login: '', password: '', role: (m?.role ?? 'doctor') as Role, color: m?.color ?? COLORS[0]!,
@@ -512,13 +571,15 @@ function StaffModal({ m, branches, onClose }: { m?: Member; branches: Branch[]; 
     permissions: (m?.permissions ?? {}) as Partial<Record<Perm, boolean>>,
   });
   const [newPw, setNewPw] = useState('');
+  const [newLogin, setNewLogin] = useState(loginOf(account));
+  const saveLogin = useAction(() => http.post(`/api/staff/${m!.id}/login`, { login: newLogin }), { invalidate: ['staff-accounts'], success: 'Login o‘zgartirildi' });
   const save = useAction(async () => {
     if (m) {
       return http.patch(`/api/staff/${m.id}`, { full_name: f.full_name, role: f.role, color: f.color, is_active: f.is_active, all_branches: f.all_branches, branch_ids: f.branch_ids, permissions: f.permissions });
     }
     const isEmail = f.login.includes('@');
     return http.post('/api/staff', { full_name: f.full_name, email: isEmail ? f.login : '', phone: isEmail ? '' : f.login, password: f.password, role: f.role, color: f.color, all_branches: f.all_branches, branch_ids: f.branch_ids, permissions: f.permissions });
-  }, { success: 'Saqlandi', onDone: () => { void refresh(); onClose(); } });
+  }, { invalidate: ['staff-accounts'], success: 'Saqlandi', onDone: () => { void refresh(); onClose(); } });
   const resetPw = useAction(() => http.post(`/api/staff/${m!.id}/password`, { password: newPw }), { success: 'Parol yangilandi', onDone: () => setNewPw('') });
   const permOn = (p: Perm) => (p in f.permissions ? Boolean(f.permissions[p]) : roleDefault(f.role, p));
   const togglePerm = (p: Perm) => {
@@ -553,7 +614,13 @@ function StaffModal({ m, branches, onClose }: { m?: Member; branches: Branch[]; 
           {m && <Switch checked={f.is_active} onChange={(v) => setF({ ...f, is_active: v })} label="Faol (tizimga kira oladi)" />}
           {m && (
             <div className="flex items-end gap-2 border-t border-line pt-3">
-              <Field label="Yangi parol berish" className="flex-1">{(id) => <Input id={id} type="text" autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} />}</Field>
+              <Field label="Login: telefon yoki email" className="flex-1">{(id) => <Input id={id} autoComplete="off" value={newLogin} onChange={(e) => setNewLogin(e.target.value)} />}</Field>
+              <Button disabled={newLogin.trim().length < 3 || newLogin === loginOf(account)} loading={saveLogin.isPending} onClick={() => saveLogin.mutate(undefined)}>O‘zgartirish</Button>
+            </div>
+          )}
+          {m && (
+            <div className="flex items-end gap-2">
+              <Field label="Yangi parol berish" hint="Kamida 8 belgi. Xodim barcha qurilmalardan chiqadi" className="flex-1">{(id) => <Input id={id} type="text" autoComplete="new-password" value={newPw} onChange={(e) => setNewPw(e.target.value)} />}</Field>
               <Button disabled={newPw.length < 8} loading={resetPw.isPending} onClick={() => resetPw.mutate(undefined)}>Yangilash</Button>
             </div>
           )}
@@ -570,7 +637,8 @@ function StaffModal({ m, branches, onClose }: { m?: Member; branches: Branch[]; 
           </div>
           <div className="flex flex-col gap-1">
             <span className="text-[13px] font-medium text-sub">Ruxsatlar</span>
-            <span className="text-xs text-faint">Lavozim bo‘yicha belgilanadi; kerak bo‘lsa alohida o‘zgartiring.</span>
+            <span className="text-xs text-faint">Lavozim bo‘yicha belgilanadi; kerak bo‘lsa alohida o‘zgartiring. Qalin yozilgani — lavozimdan farqli.</span>
+            <Button size="sm" className="my-1 self-start" disabled={!Object.keys(f.permissions).length} onClick={() => setF({ ...f, permissions: {} })}>Lavozim bo‘yicha standartga qaytarish</Button>
             {ALL_PERMS.map((p) => (
               <label key={p.key} className="flex items-center gap-2 text-sm">
                 <input type="checkbox" checked={permOn(p.key)} onChange={() => togglePerm(p.key)} />

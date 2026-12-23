@@ -13,6 +13,7 @@ import { Cashbox } from './pages/Cashbox';
 import { Warehouse } from './pages/warehouse/Warehouse';
 import { Reports, ReportPage } from './pages/Reports';
 import { Settings } from './pages/Settings';
+import { MyAccount } from './pages/MyAccount';
 import { Lab } from './pages/Lab';
 import { CaptureInbox } from './pages/CaptureInbox';
 import type { Perm } from './lib/types';
@@ -28,6 +29,7 @@ const ROUTES: { path: string; perm: Perm | null; render: (p: Record<string, stri
   { path: '/lab', perm: 'patients.view', render: () => <Lab /> },
   { path: '/reports', perm: 'reports.view', render: () => <Reports /> },
   { path: '/reports/:slug', perm: 'reports.view', render: (p) => <ReportPage slug={p.slug!} /> },
+  { path: '/my', perm: null, render: () => <MyAccount /> },
   { path: '/ai', perm: null, render: () => <Assistant /> },
   { path: '/settings', perm: null, render: () => <Settings /> },
 ];
