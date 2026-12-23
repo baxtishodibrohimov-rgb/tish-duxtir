@@ -11,3 +11,5 @@ deploy/.env
 deploy/backups
 data/files
 deploy/update
+deploy/.env.eski
+deploy/.env.yangi
