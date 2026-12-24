@@ -6,7 +6,8 @@ import { tx, one, many, type Db } from '../db.js';
 import { requireMember } from '../auth.js';
 import { can } from '../perms.js';
 import { bad, forbidden, notFound } from '../errors.js';
-import { accruals } from '../ledger.js';
+import { accruals, staffLines } from '../ledger.js';
+import { earnedOn, ownDebt, photoDays, photoSince, waiting, waitSums } from '../photos.js';
 import { notifyPayout } from './telegram.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -18,7 +19,8 @@ export async function payrollRoutes(app: FastifyInstance) {
     if (!can(m, 'settings.edit') && !can(m, 'cashbox.view')) throw forbidden();
     return tx(m.user_id, async (c) => {
       const org = await one<any>(c, 'select doctor_share_percent, clinic_fund_percent, nurse_lunch from orgs where id = $1', [m.org_id]);
-      const staff = await many(c, `select m.id, m.user_id, m.full_name, m.role, m.color, m.daily_rate, m.lunch, m.is_active
+      const staff = await many(c, `select m.id, m.user_id, m.full_name, m.role, m.color, m.daily_rate, m.lunch, m.is_active, m.photo_since::text, m.photo_hold_since::text,
+                                            exists (select 1 from counterparties k where k.org_id = m.org_id and k.member_user_id = m.user_id and k.type = 'doctor' and not k.archived and k.telegram_chat_id is not null) bot
                                      from members m where m.org_id = $1 order by m.is_active desc, m.role = 'assistant' desc, m.full_name`, [m.org_id]);
       return { ...org, staff };
     });
@@ -31,11 +33,14 @@ export async function payrollRoutes(app: FastifyInstance) {
       clinic_fund_percent: z.number().min(0).max(100).optional(),
       nurse_lunch: z.number().int().min(0).optional(),
       rates: z.array(z.object({ member_id: z.string().uuid(), daily_rate: z.number().int().min(0), lunch: z.number().int().min(0).optional() })).max(500).optional(),
+      photos: z.array(z.object({ member_id: z.string().uuid(), since: DATE.nullable(), hold: DATE.nullable() })).max(500).optional(),
     }).parse(req.body);
     return tx(m.user_id, async (c) => {
       if (b.clinic_fund_percent !== undefined) await c.query('update orgs set clinic_fund_percent = $2 where id = $1', [m.org_id, b.clinic_fund_percent]);
       if (b.nurse_lunch !== undefined) await c.query('update orgs set nurse_lunch = $2 where id = $1', [m.org_id, b.nurse_lunch]);
       for (const r of b.rates ?? []) await c.query('update members set daily_rate = $3, lunch = coalesce($4, lunch) where id = $1 and org_id = $2', [r.member_id, m.org_id, r.daily_rate, r.lunch ?? null]);
+      // To'xtatish eslatmasiz bo'lmaydi: eslatma sanasi undan keyin yoki bo'sh bo'lsa — o'sha kunga tenglashadi.
+      for (const r of b.photos ?? []) await c.query('update members set photo_since = least($3::date, $4::date), photo_hold_since = $4 where id = $1 and org_id = $2', [r.member_id, m.org_id, r.since, r.hold]);
       return { ok: true };
     });
   });
@@ -208,14 +213,44 @@ export async function payrollRoutes(app: FastifyInstance) {
       const k = await one<any>(c, `select id, type from counterparties where org_id = $1 and member_user_id = $2 and type in ('doctor', 'assistant') and not archived
                                     order by (type = $3) desc, created_at limit 1`, [m.org_id, m.user_id, m.role]);
       if (!k) return { detail: null, sum: null };
-      const all = await ledgerSummary(c, m.org_id, q.branch_id, k.type);
-      return { detail: await ledgerDetail(c, m.org_id, q.branch_id, k.id, q.from, q.to), sum: all.rows.find((r) => r.id === k.id) ?? null };
+      const all = await ledgerSummary(c, m.org_id, q.branch_id, k.type, true);
+      return { detail: await ledgerDetail(c, m.org_id, q.branch_id, k.id, q.from, q.to, true), sum: all.rows.find((r) => r.id === k.id) ?? null };
+    });
+  });
+
+  // ---------- Rasm va oylik ----------
+  // Rasm kutayotgan bemorlar: shifokor o'zinikini, kassani ko'radiganlar — hammanikini.
+  app.get<{ Querystring: Record<string, string> }>('/api/photo-status', async (req) => {
+    const m = requireMember(req);
+    const { user_id: uid } = z.object({ user_id: z.string().uuid().default(m.user_id) }).parse(req.query);
+    if (uid !== m.user_id && !can(m, 'cashbox.view')) throw forbidden();
+    return tx(m.user_id, async (c) => {
+      const s = await photoSince(c, m.org_id, uid);
+      if (!s?.since || s.since > s.today) return { on: false, hold: false, today: s?.today ?? null, missing: [], seen: 0, done: 0, earned: 0 };
+      const days = await photoDays(c, m.org_id, uid, s.since, s.today);
+      const td = days.filter((d) => d.day === s.today);
+      return { on: true, hold: !!s.hold && s.hold <= s.today, today: s.today, missing: days.filter((d) => !d.ok),
+        seen: td.length, done: td.filter((d) => d.ok).length, earned: await earnedOn(c, m.org_id, uid, s.today) };
+    });
+  });
+
+  // «Rasmsiz hisoblash» (faqat rahbar): shu bemor-kun uchun rasm talab qilinmaydi. on=false — bekor qilish.
+  app.post('/api/photo-waivers', async (req) => {
+    const m = requireMember(req);
+    if (m.role !== 'owner') throw forbidden('Faqat rahbar rasmsiz hisoblay oladi');
+    const b = z.object({ patient_id: z.string().uuid(), user_id: z.string().uuid(), day: DATE, on: z.boolean().default(true) }).parse(req.body);
+    return tx(m.user_id, async (c) => {
+      if (!(await one(c, 'select 1 from patients p join members x on x.org_id = p.org_id and x.user_id = $2 where p.id = $1 and p.org_id = $3', [b.patient_id, b.user_id, m.org_id]))) throw notFound();
+      if (b.on) await c.query('insert into photo_waivers (org_id, patient_id, doctor_id, day, created_by) values ($1, $2, $3, $4, $5) on conflict do nothing', [m.org_id, b.patient_id, b.user_id, b.day, m.user_id]);
+      else await c.query('delete from photo_waivers where org_id = $1 and patient_id = $2 and doctor_id = $3 and day = $4', [m.org_id, b.patient_id, b.user_id, b.day]);
+      return { ok: true };
     });
   });
 }
 
-/** Shifokorlar yoki hamshiralar bo'yicha jami: eski qoldiq, hisoblangan, berilgan, qarz. */
-async function ledgerSummary(c: Db, org_id: string, branch: string, kind: 'doctor' | 'assistant') {
+/** Shifokorlar yoki hamshiralar bo'yicha jami: eski qoldiq, hisoblangan, berilgan, qarz.
+ *  own — xodimning o'ziga: rasm kutayotgan hamma ulush ayiriladi; kassada — faqat to'xtatilgani (held). */
+async function ledgerSummary(c: Db, org_id: string, branch: string, kind: 'doctor' | 'assistant', own = false) {
   const org = await one<any>(c, `select payroll_start::text start, ((now() at time zone 'Asia/Tashkent')::date)::text today from orgs where id = $1`, [org_id]);
   const acc = await accruals(c, org_id, branch, kind, org.start, org.today);
   const rows = await many<any>(c, `
@@ -225,12 +260,15 @@ async function ledgerSummary(c: Db, org_id: string, branch: string, kind: 'docto
            coalesce((select sum(amount) from money_moves mm where mm.counterparty_id = k.id and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at < $3::date), 0)::bigint paid_old,
            coalesce((select sum(amount) from money_moves mm where mm.counterparty_id = k.id and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at >= $3::date), 0)::bigint paid_new
       from counterparties k where k.org_id = $1 and k.type = $4 order by k.archived, k.name`, [org_id, branch, org.start, kind]);
+  const waits = kind === 'doctor' ? waitSums(await waiting(c, org_id, branch)) : new Map<string, { held: number; soft: number }>();
   const linked = new Set(rows.map((r) => r.member_user_id).filter(Boolean));
   const out = rows.map((r) => {
     const old = Number(r.inv_old) - Number(r.paid_old);
-    const accrued = (r.member_user_id ? acc.get(r.member_user_id) ?? 0 : 0) + Number(r.inv_new);
+    const w = waits.get(r.member_user_id) ?? { held: 0, soft: 0 };
+    const full = (r.member_user_id ? acc.get(r.member_user_id) ?? 0 : 0) + Number(r.inv_new) - w.held;
+    const accrued = full - (own ? w.soft : 0);
     const paid = Number(r.paid_new);
-    return { id: r.id, name: r.name, archived: r.archived, member_user_id: r.member_user_id, member_name: r.member_name, old_balance: old, accrued, paid, debt: old + accrued - paid,
+    return { id: r.id, name: r.name, archived: r.archived, member_user_id: r.member_user_id, member_name: r.member_name, old_balance: old, accrued, paid, debt: own ? ownDebt(old + full - paid, w.soft) : old + full - paid, wait: w.held + w.soft, held: w.held,
       done_all: Number(r.inv_old) + accrued, paid_all: Number(r.paid_old) + paid };
   });
   // Hisob-kitobi bor, lekin kontragentga bog'lanmagan xodimlar — "kontragent yaratish" taklifi uchun.
@@ -240,20 +278,13 @@ async function ledgerSummary(c: Db, org_id: string, branch: string, kind: 'docto
 }
 
 /** Bitta xodimning davr ichidagi hisobi: ishlar, berilgan pul, qo'lda kiritilgan hisoblar. */
-async function ledgerDetail(c: Db, org_id: string, branch: string, id: string, fromQ: string, to: string) {
+async function ledgerDetail(c: Db, org_id: string, branch: string, id: string, fromQ: string, to: string, own = false) {
   const k = await one<any>(c, `select id, name, type, member_user_id, phone, (select full_name from members where user_id = k.member_user_id and org_id = k.org_id) member_name
                                  from counterparties k where id = $1 and org_id = $2 and type in ('doctor', 'assistant')`, [id, org_id]);
   if (!k) throw notFound('Kontragent topilmadi');
   const org = await one<any>(c, 'select payroll_start::text start from orgs where id = $1', [org_id]);
   const from = fromQ > org.start ? fromQ : org.start;
-  const uid = k.member_user_id;
-  const lines = !uid || from > to ? [] : k.type === 'doctor'
-    ? await many(c, `select mm.id, mm.moved_at at, mm.kind, mm.amount, pt.full_name who, cb.name box, s.o_works works, s.o_base base, s.o_share share
-                       from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
-                       left join acts a on a.id = mm.act_id left join patients pt on pt.id = mm.patient_id join cashboxes cb on cb.id = mm.cashbox_id
-                      where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [org_id, branch, from, to, uid])
-    : await many(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
-                        and work_date between $3 and $4 and confirmed_at is not null order by work_date`, [org_id, branch, from, to, uid]);
+  const lines = await staffLines(c, org_id, branch, k, from, to, own);
   const [payments, invoices] = await Promise.all([
     many(c, `select mm.id, mm.moved_at, mm.amount, mm.note, cb.name box from money_moves mm join cashboxes cb on cb.id = mm.cashbox_id
               where mm.counterparty_id = $1 and mm.kind = 'expense' and mm.branch_id = $2 and mm.moved_at >= $3::date and mm.moved_at < $4::date + 1

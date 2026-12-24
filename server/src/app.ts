@@ -26,6 +26,7 @@ import { vaultRoutes } from './routes/vault.js';
 import { updateRoutes } from './routes/update.js';
 import { startVaultScheduler } from './vault.js';
 import { startRecallScheduler } from './recall.js';
+import { startPhotoScheduler } from './photos.js';
 import { startArchiveScheduler } from './archive.js';
 import { startScanQueue } from './scans.js';
 import { HttpError, pgMessage } from './errors.js';
@@ -97,6 +98,7 @@ export async function buildApp() {
   await vaultRoutes(app);
   await updateRoutes(app);
   startRecallScheduler(app.log);
+  startPhotoScheduler(app.log);
   startArchiveScheduler(app.log);
   startVaultScheduler(app.log);
   startScanQueue(app.log);

@@ -68,9 +68,10 @@ async function buildReport(c: Db, org: string, branchId: string, cpId: string, p
     const per = lines.reduce((a, l) => a + (isDoc ? Number(l.share) : Number(l.daily_rate) + Number(l.lunch)), 0);
     text += `Davr: ${dmyIso(from)} – ${dmyIso(to)}\nShu davrda hisoblangan: ${som(per)}\n\n`
       + (s.old ? `Eski qoldiq: ${som(s.old)}\n` : '')
-      + `Hisoblangan (${dmyIso(s.start)} dan): ${som(s.accrued)}\nBerilgan: ${som(s.paid)}\nQoldiq qarz: ${som(s.debt)}`;
+      + `Hisoblangan (${dmyIso(s.start)} dan): ${som(s.accrued)}\nBerilgan: ${som(s.paid)}\nQoldiq qarz: ${som(s.debt)}`
+      + (s.wait ? `\n\n📷 Rasm kutilmoqda: rasmlarni yuklasangiz +${som(s.wait)} qo‘shiladi` : '');
     const body: XCell[][] = isDoc
-      ? lines.map((l) => [dmy(l.at), l.who ?? '', l.box, l.kind === 'refund' ? -Number(l.amount) : Number(l.amount), l.base === 'default' ? 'umumiy foiz' : l.works ?? '', Number(l.share)])
+      ? lines.map((l) => [dmy(l.at), l.who ?? '', l.box, l.kind === 'refund' ? -Number(l.amount) : Number(l.amount), (l.base === 'default' ? 'umumiy foiz' : l.works ?? '') + (l.wait ? ` · rasm yo‘q, kutilmoqda: ${som(l.wait)}` : ''), Number(l.share)])
       : lines.map((l) => [dmyIso(String(l.work_date)), Number(l.daily_rate), Number(l.lunch), Number(l.daily_rate) + Number(l.lunch)]);
     const hdr: XCell[] = isDoc ? ['Sana', 'Bemor', 'To‘lov usuli', 'To‘langan', 'Ish (ulush)', 'Sizga'] : ['Sana', 'Kunlik', 'Obed', 'Jami'];
     sheets.push({ name: 'Hisoblangan', rows: [[`${cp.name} · ${br?.name} · ${dmyIso(from)} – ${dmyIso(to)}`], [], hdr, ...body, hdr.map((_, i) => (i === 0 ? 'Jami' : i === hdr.length - 1 ? per : ''))], bold: [0, 2, body.length + 3] });

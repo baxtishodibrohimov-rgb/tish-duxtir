@@ -1,5 +1,6 @@
 // Xodim va texnik hisob-kitobi (Kassa → Kontragentlar va Telegram hisobot uchun umumiy).
 import { one, many, type Db } from './db.js';
+import { ownDebt, waiting, waitSums } from './photos.js';
 
 export type StaffKind = 'doctor' | 'assistant';
 
@@ -19,7 +20,8 @@ export async function accruals(c: Db, org: string, branch: string, kind: StaffKi
 
 export const today = async (c: Db) => (await one<any>(c, `select ((now() at time zone 'Asia/Tashkent')::date)::text d`))!.d as string;
 
-/** Bitta shifokor / hamshira: eski qoldiq, hisoblangan, berilgan (payroll_start dan), qarz — filial bo'yicha. */
+/** Bitta shifokor / hamshira: eski qoldiq, hisoblangan, berilgan (payroll_start dan), qarz — filial bo'yicha.
+ *  Xodimning o'ziga yuboriladigan hisobot uchun: rasm kutayotgan ulush (wait) hisoblanganga qo'shilmaydi. */
 export async function staffSummary(c: Db, org: string, branch: string, cp: { id: string; type: string; member_user_id: string | null }) {
   const start = (await one<any>(c, 'select payroll_start::text s from orgs where id = $1', [org]))!.s as string;
   const t = await today(c);
@@ -31,20 +33,26 @@ export async function staffSummary(c: Db, org: string, branch: string, cp: { id:
       coalesce((select sum(amount) from money_moves where counterparty_id = $1 and kind = 'expense' and branch_id = $2 and moved_at >= $3::date), 0)::bigint paid_new`,
   [cp.id, branch, start]);
   const old = Number(r.inv_old) - Number(r.paid_old);
-  const accrued = acc + Number(r.inv_new);
+  const w = cp.type === 'doctor' && cp.member_user_id ? waitSums(await waiting(c, org, branch, cp.member_user_id)).get(cp.member_user_id) : undefined;
+  const { held, soft } = w ?? { held: 0, soft: 0 };
+  const accrued = acc + Number(r.inv_new) - held;
   const paid = Number(r.paid_new);
-  return { start, old, accrued, paid, debt: old + accrued - paid };
+  return { start, old, accrued: accrued - soft, paid, debt: ownDebt(old + accrued - paid, soft), wait: held + soft };
 }
 
-/** Davrdagi hisob qatorlari: shifokor — to'lovlar va ulush, hamshira — ishlagan kunlar. */
-export async function staffLines(c: Db, org: string, branch: string, cp: { type: string; member_user_id: string | null }, from: string, to: string) {
+/** Davrdagi hisob qatorlari: shifokor — to'lovlar va ulush, hamshira — ishlagan kunlar.
+ *  wait — rasm kutayotgan ulush: own (xodimning o'ziga) yoki held bo'lsa, share dan ayirilgan. */
+export async function staffLines(c: Db, org: string, branch: string, cp: { type: string; member_user_id: string | null }, from: string, to: string, own = true) {
   if (!cp.member_user_id || from > to) return [];
-  return cp.type === 'doctor'
-    ? many<any>(c, `select mm.id, mm.moved_at at, mm.kind, mm.amount, pt.full_name who, cb.name box, s.o_works works, s.o_base base, s.o_share share
+  if (cp.type === 'doctor') {
+    const lines = await many<any>(c, `select mm.id, mm.moved_at at, mm.kind, mm.amount, pt.full_name who, cb.name box, s.o_works works, s.o_base base, s.o_share share
                       from payment_shares($1, $2, $3::date, $4::date) s join money_moves mm on mm.id = s.o_move
                       left join acts a on a.id = mm.act_id left join patients pt on pt.id = mm.patient_id join cashboxes cb on cb.id = mm.cashbox_id
-                     where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [org, branch, from, to, cp.member_user_id])
-    : many<any>(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
+                     where coalesce(mm.doctor_id, a.doctor_id) = $5 order by mm.moved_at`, [org, branch, from, to, cp.member_user_id]);
+    const w = await waiting(c, org, branch, cp.member_user_id);
+    return lines.map((l) => { const x = w.get(l.id); return x ? { ...l, wait: x.amount, held: x.held, share: Number(l.share) - (own || x.held ? x.amount : 0) } : l; });
+  }
+  return many<any>(c, `select id, work_date, daily_rate, lunch from staff_attendance where org_id = $1 and branch_id = $2 and user_id = $5
                        and work_date between $3 and $4 and confirmed_at is not null order by work_date`, [org, branch, from, to, cp.member_user_id]);
 }
 

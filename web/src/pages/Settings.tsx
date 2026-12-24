@@ -273,7 +273,7 @@ function ScheduleTab() {
 }
 
 // ---------------- Maosh ----------------
-interface PayStaff { id: string; user_id: string; full_name: string; role: Member['role']; color: string; daily_rate: number; lunch: number; is_active: boolean }
+interface PayStaff { id: string; user_id: string; full_name: string; role: Member['role']; color: string; daily_rate: number; lunch: number; is_active: boolean; photo_since: string | null; photo_hold_since: string | null; bot: boolean }
 interface PaySettings { doctor_share_percent: number; clinic_fund_percent: number; nurse_lunch: number; staff: PayStaff[] }
 function Salary() {
   const { refresh } = useOrg();
@@ -286,12 +286,16 @@ function SalaryForm({ s, onSaved }: { s: PaySettings; onSaved: () => void }) {
   const [fund, setFund] = useState(String(s.clinic_fund_percent ?? 20));
   const [rates, setRates] = useState<Record<string, string>>(() => Object.fromEntries(s.staff.map((x) => [x.id, x.daily_rate ? String(x.daily_rate) : ''])));
   const [lunches, setLunches] = useState<Record<string, string>>(() => Object.fromEntries(s.staff.map((x) => [x.id, x.lunch ? String(x.lunch) : ''])));
+  const [photo, setPhoto] = useState<Record<string, { since: string | null; hold: string | null }>>(() => Object.fromEntries(s.staff.map((x) => [x.id, { since: x.photo_since, hold: x.photo_hold_since }])));
+  const setP = (id: string, v: { since: string | null; hold: string | null }) => setPhoto((o) => ({ ...o, [id]: v }));
+  const docs = s.staff.filter((x) => x.is_active && (x.role === 'doctor' || x.photo_since));
   const [all, setAll] = useState(false);
   const n = (v: string, max?: number) => { const x = Math.max(0, Number(v) || 0); return max ? Math.min(max, x) : Math.round(x); };
   const save = useAction(async () => {
     await http.patch('/api/org', { doctor_share_percent: n(pct, 100) });
     await http.patch('/api/payroll/settings', { clinic_fund_percent: n(fund, 100),
-      rates: s.staff.map((x) => ({ member_id: x.id, daily_rate: n(rates[x.id] ?? ''), lunch: n(lunches[x.id] ?? '') })) });
+      rates: s.staff.map((x) => ({ member_id: x.id, daily_rate: n(rates[x.id] ?? ''), lunch: n(lunches[x.id] ?? '') })),
+      photos: s.staff.filter((x) => photo[x.id]!.since !== x.photo_since || photo[x.id]!.hold !== x.photo_hold_since).map((x) => ({ member_id: x.id, ...photo[x.id]! })) });
   }, { success: 'Saqlandi', onDone: onSaved });
   const staff = s.staff.filter((x) => x.is_active && (all || x.role === 'assistant' || x.daily_rate > 0 || x.lunch > 0));
   return (
@@ -303,6 +307,24 @@ function SalaryForm({ s, onSaved }: { s: PaySettings; onSaved: () => void }) {
         <Item label="Klinika fondi, %" hint="Kassaga tushgan umumiy summadan — kommunal, soliq va boshqa xarajatlar uchun">
           <input type="number" min={0} max={100} aria-label="Klinika fondi" className={cx(SIN, '!w-24 text-right')} value={fund} onChange={(e) => setFund(e.target.value)} />
         </Item>
+      </Group>
+      <Group title="Shifokorlar: rasm va oylik">
+        <div className="flex flex-col py-2">
+          <span className="pb-2 text-sm text-sub"><b>Eslatma</b> — rasm yuklanmagan ish summasi shifokorning o‘ziga ko‘rinmay turadi, bot 19:00 va 09:00 da yozadi. Oylik esa kassada avvalgidek hisoblanadi.<br />
+            <b>To‘xtatish</b> — rasmsiz ish summasi kassadagi qarzga ham qo‘shilmaydi, rasm yuklansa o‘zi qo‘shiladi.<br />Ikkalasi ham o‘chiq bo‘lsa, oylik rasmsiz hisoblanadi. Tanlangan sanadan oldingi ishlarga tegmaydi.</span>
+          {docs.map((x) => {
+            const v = photo[x.id]!, today = isoDate(new Date());
+            return (
+              <div key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line py-2.5 text-sm">
+                <span className="h-2.5 w-2.5 flex-none rounded-full" style={{ background: x.color }} />
+                <span className="min-w-[180px] flex-1">{x.full_name}{v.since && !x.bot && <span className="block text-xs text-bad">Telegram botga ulanmagan — xabar bormaydi</span>}</span>
+                <PhotoSwitch label="Eslatma" name={x.full_name} value={v.since} onChange={(d) => setP(x.id, { since: d, hold: d ? (v.hold && v.hold < d ? d : v.hold) : null })} today={today} />
+                <PhotoSwitch label="To‘xtatish" name={x.full_name} value={v.hold} onChange={(d) => setP(x.id, { since: d && (!v.since || v.since > d) ? d : v.since, hold: d })} today={today} />
+              </div>
+            );
+          })}
+          {docs.length === 0 && <span className="py-2 text-sm text-sub">Shifokor yo‘q.</span>}
+        </div>
       </Group>
       <Group title="Hamshiralar: kunlik summa va obed">
         <div className="flex flex-col py-2">
@@ -325,6 +347,19 @@ function SalaryForm({ s, onSaved }: { s: PaySettings; onSaved: () => void }) {
       </Group>
       <Button variant="primary" className="self-start" loading={save.isPending} onClick={() => save.mutate(undefined)}>Saqlash</Button>
     </div>
+  );
+}
+
+/** Tugma va «qaysi kundan» sanasi. */
+function PhotoSwitch({ label, name, value, onChange, today }: { label: string; name: string; value: string | null; onChange: (d: string | null) => void; today: string }) {
+  return (
+    <span className="flex w-[228px] items-center gap-1.5">
+      <button type="button" role="switch" aria-checked={!!value} aria-label={`${name}: ${label}`} onClick={() => onChange(value ? null : today)}
+        className={cx('relative h-6 w-11 flex-none rounded-full transition-colors', value ? 'bg-primary' : 'bg-[#cbd5e1]')}>
+        <span className={cx('absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all', value ? 'left-[22px]' : 'left-0.5')} /></button>
+      <span className="w-[62px]">{label}</span>
+      {value && <input type="date" aria-label={`${name}: ${label} qaysi kundan`} title="Qaysi kundan" value={value} onChange={(e) => e.target.value && onChange(e.target.value)} className="h-8 w-[118px] rounded-lg border border-line bg-white px-1.5 text-xs" />}
+    </span>
   );
 }
 

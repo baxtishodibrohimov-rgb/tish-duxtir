@@ -19,13 +19,14 @@ export async function buildDaily(c: Db, org: string, branch: string, cp: { id: s
   const signed = (l: any) => (l.kind === 'refund' ? -1 : 1) * Number(l.amount);
   const sum = lines.reduce((a, l) => a + signed(l), 0);
   const earned = lines.reduce((a, l) => a + Number(l.share), 0);
+  const wait = lines.reduce((a, l) => a + Number(l.wait ?? 0), 0);
   const patients = new Set(lines.map((l) => l.who ?? '')).size;
   const rows: XCell[][] = [[`Shifokor: ${cp.name}`], [`${br} · ${dmyIso(day)}`], [],
     ['Vaqt', 'Bemor', 'To‘lov usuli', 'To‘langan', 'Ish (ulush)', 'Shifokorga'],
-    ...lines.map((l) => [dmyhm(l.at), l.who ?? '', l.box, signed(l), base(l), Number(l.share)]),
+    ...lines.map((l) => [dmyhm(l.at), l.who ?? '', l.box, signed(l), base(l) + (l.wait ? ` · rasm yo‘q, kutilmoqda: ${som(l.wait)}` : ''), Number(l.share)]),
     ['Jami', `${patients} ta bemor`, '', sum, '', earned]];
   const xlsx = buildXlsx([{ name: cp.name.slice(0, 31), rows, bold: [0, 3, rows.length - 1], widths: [18, 26, 14, 14, 34, 14] }]);
-  const caption = `📊 ${dmyIso(day)} · ${br}\n${cp.name}\nKassaga tushgan: ${som(sum)}\nShifokorga: ${som(earned)}`;
+  const caption = `📊 ${dmyIso(day)} · ${br}\n${cp.name}\nKassaga tushgan: ${som(sum)}\nShifokorga: ${som(earned)}${wait ? `\n📷 Rasm yuklansa: +${som(wait)}` : ''}`;
   return { caption, xlsx, filename: `${fileSafe(cp.name)}_${fileSafe(br)}_${day}.xlsx` };
 }
 

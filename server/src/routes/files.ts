@@ -24,11 +24,16 @@ export async function fileRoutes(app: FastifyInstance) {
     if (!ALLOWED.test(part.mimetype)) throw bad('Bu turdagi faylni yuklab bo‘lmaydi');
     const f = (k: string) => { const v = (part.fields[k] as any)?.value; return typeof v === 'string' && v ? v : null; };
     const patientId = f('patient_id');
-    const recordId = f('record_id');
+    let recordId = f('record_id');
+    const forDay = f('for_day');   // «Mening hisobim»dan: qaysi kungi ish uchun rasm
+    if (forDay && (!/^\d{4}-\d{2}-\d{2}$/.test(forDay) || Number.isNaN(Date.parse(forDay)) || Date.parse(forDay) > Date.now() + 86_400_000)) throw bad('Sana noto‘g‘ri');
     const commentId = f('comment_id');
     const kind = ['image', 'audio', 'xray', 'file'].includes(f('kind') ?? '') ? f('kind')! : part.mimetype.startsWith('image/') ? 'image' : part.mimetype.startsWith('audio/') ? 'audio' : 'file';
     const p = await one<any>(pool, 'select id from patients where id = $1 and org_id = $2', [patientId, m.org_id]);
     if (!p) throw bad('Bemor topilmadi');
+    // Shu kungi davolash yozuvi bo'lsa — rasm bemor tarixida o'sha yozuvda ko'rinadi.
+    if (forDay && !recordId) recordId = (await one<any>(pool, `select id from treatment_records where patient_id = $1 and (created_at at time zone 'Asia/Tashkent')::date = $2::date
+                                                                order by (doctor_id = $3) desc nulls last, created_at desc limit 1`, [p.id, forDay, m.user_id]))?.id ?? null;
 
     const ext = path.extname(part.filename || '').toLowerCase().replace(/[^.a-z0-9]/g, '').slice(0, 8);
     const rel = path.join(m.org_id, `${crypto.randomUUID()}${ext}`);
@@ -48,9 +53,9 @@ export async function fileRoutes(app: FastifyInstance) {
           if (!k) throw bad('Izoh topilmadi');
         }
         const thumb = null;   // kichik nusxa birinchi ?thumb=1 so'rovida yasaladi
-        return one(c, `insert into record_files (org_id, record_id, comment_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, thumb_path)
-                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning *`,
-          [m.org_id, recordId, commentId, p.id, kind, rel, part.filename?.slice(0, 200) ?? null, part.mimetype, size, m.user_id, thumb]);
+        return one(c, `insert into record_files (org_id, record_id, comment_id, patient_id, kind, storage_path, name, mime, size_bytes, created_by, thumb_path, for_day)
+                       values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) returning *`,
+          [m.org_id, recordId, commentId, p.id, kind, rel, part.filename?.slice(0, 200) ?? null, part.mimetype, size, m.user_id, thumb, forDay]);
       });
     } catch (e) { fs.rmSync(abs, { force: true }); throw e; }
   });

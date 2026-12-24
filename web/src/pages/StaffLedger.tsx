@@ -8,12 +8,14 @@ import { dmy, dmyhm, isoDate, money, movedAt } from '@/lib/format';
 import { downloadXlsx, fileSafe, type XCell } from '@/lib/xlsx';
 import type { Cashbox } from '@/lib/types';
 import { TelegramLink } from '@/components/TelegramLink';
+import { PhotoWait } from '@/components/PhotoWait';
 import { Button, Card, Field, Input, Modal, PageLoader, Select, cx } from '@/components/ui';
 
 export type StaffKind = 'doctor' | 'assistant';
 export interface LedgerRow {
   id: string; name: string; archived: boolean; member_user_id: string | null; member_name: string | null;
   old_balance: number; accrued: number; paid: number; debt: number; done_all: number; paid_all: number;
+  wait: number; held: number;   // rasm kutayotgan ulush; held — qarzga ham qo'shilmagani
 }
 export interface Ledger { start: string; rows: LedgerRow[]; unlinked: { user_id: string; name: string; accrued: number }[] }
 const KIND_LABEL: Record<StaffKind, { one: string; many: string }> = { doctor: { one: 'Shifokor', many: 'Shifokorlar' }, assistant: { one: 'Hamshira', many: 'Hamshiralar' } };
@@ -52,7 +54,8 @@ export function StaffList({ kind, onOpen }: { kind: StaffKind; onOpen: (id: stri
           <tbody>
             {rows.map((r) => (
               <tr key={r.id} onClick={() => onOpen(r.id)} className={cx('cursor-pointer border-t border-line hover:bg-surface', r.archived && 'text-faint')}>
-                <td className="px-3 py-2.5"><span className="inline-flex items-center gap-1.5 font-medium text-primary"><UserRound size={14} />{r.name}</span></td>
+                <td className="px-3 py-2.5"><span className="inline-flex items-center gap-1.5 font-medium text-primary"><UserRound size={14} />{r.name}</span>
+                  {r.wait > 0 && <span className="block text-xs text-warn">📷 rasm kutilmoqda: {money(r.wait)}{r.held > 0 && ` (to‘xtatilgan ${money(r.held)})`}</span>}</td>
                 <td className="px-3 py-2.5">{r.member_name ?? <span className="text-xs text-warn">bog‘lanmagan</span>}</td>
                 <td className={cx(N, 'text-sub')}>{money(r.old_balance)}</td>
                 <td className={N}>{money(r.accrued)}</td>
@@ -87,7 +90,7 @@ export function StaffList({ kind, onOpen }: { kind: StaffKind; onOpen: (id: stri
 
 interface Detail {
   id: string; name: string; type: StaffKind; member_user_id: string | null; member_name: string | null; start: string;
-  lines: ({ id: string; at: string; kind: string; amount: number; who: string | null; box: string; works: string | null; base: string; share: number } & { work_date?: string; daily_rate?: number; lunch?: number })[];
+  lines: ({ id: string; at: string; kind: string; amount: number; who: string | null; box: string; works: string | null; base: string; share: number; wait?: number; held?: boolean } & { work_date?: string; daily_rate?: number; lunch?: number })[];
   payments: { id: string; moved_at: string; amount: number; note: string | null; box: string }[];
   invoices: { id: string; inv_date: string; description: string; amount: number }[];
 }
@@ -122,7 +125,7 @@ export function StaffProfile({ id = '', kind, onBack, mine }: { id?: string; kin
   const signed = (l: Detail['lines'][number]) => (l.kind === 'refund' ? -l.amount : l.amount);
   const exportXls = () => {
     const head: XCell[] = isDoc ? ['Vaqt', 'Bemor', 'To‘lov usuli', 'To‘langan', 'Ish', 'Shifokorga'] : ['Sana', 'Kunlik', 'Obed', 'Jami'];
-    const body: XCell[][] = isDoc ? d.lines.map((l) => [dmyhm(l.at), l.who ?? '', l.box, signed(l), l.works ?? 'umumiy foiz', Number(l.share)])
+    const body: XCell[][] = isDoc ? d.lines.map((l) => [dmyhm(l.at), l.who ?? '', l.box, signed(l), (l.works ?? 'umumiy foiz') + (l.wait ? ` · rasm yo‘q: ${money(l.wait)}` : ''), Number(l.share)])
       : d.lines.map((l) => [dmy(l.work_date!), Number(l.daily_rate), Number(l.lunch), Number(l.daily_rate) + Number(l.lunch)]);
     downloadXlsx(`${fileSafe(d.name)}_${ym}.xlsx`, [
       { name: 'Hisoblangan', rows: [[`${d.name} — ${ym}`], [], head, ...body, head.map((_, i) => (i === 0 ? 'Jami' : i === head.length - 1 ? mAcc : ''))], bold: [0, 2, body.length + 3] },
@@ -150,6 +153,8 @@ export function StaffProfile({ id = '', kind, onBack, mine }: { id?: string; kin
       </div>
       {!d.member_user_id && <div className="rounded-lg bg-warn-soft px-3 py-2 text-sm text-warn">Dasturdagi xodim tanlanmagan — avtomatik hisob yozilmaydi. Yuqoridan xodimni tanlang.</div>}
 
+      {isDoc && d.member_user_id && <PhotoWait userId={d.member_user_id} mine={mine} />}
+
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4 md:gap-3">
         {([['Eski qoldiq', sum.old_balance, 'text-sub', `${dmy(d.start)} gacha`], ['Hisoblangan', sum.accrued, 'text-fg', `${dmy(d.start)} dan`], ['Berilgan', sum.paid, 'text-ok', `${dmy(d.start)} dan`], [mine ? 'Klinika sizga qarz' : 'Qarz', sum.debt, sum.debt > 0 ? 'text-bad' : 'text-fg', 'hozir']] as const).map(([l, v, tone, hint]) => (
           <Card key={l} className="flex flex-col gap-1 p-3 md:p-4"><span className="text-sm text-sub">{l} <span className="text-xs">· {hint}</span></span><b className={cx('text-xl tabular-nums', tone)}>{money(v)} so‘m</b></Card>
@@ -176,7 +181,8 @@ export function StaffProfile({ id = '', kind, onBack, mine }: { id?: string; kin
                 <td className={cx(C, 'whitespace-nowrap text-sub')}>{dmyhm(l.at)}</td><td className={C}>{l.who ?? '—'}</td>
                 <td className={cx(C, 'text-right tabular-nums', l.kind === 'refund' && 'text-bad')}>{money(signed(l))}</td>
                 <td className={cx(C, 'text-[13px]', l.base === 'default' && 'text-sub')}>{l.base === 'default' ? 'umumiy foiz' : l.works}</td>
-                <td className={cx(C, 'text-right font-semibold tabular-nums text-[#5b21b6]')}>{money(l.share)}</td>
+                <td className={cx(C, 'text-right font-semibold tabular-nums text-[#5b21b6]')}>{money(l.share)}
+                  {!!l.wait && <span className="block text-xs font-normal text-warn">{mine ? `📷 rasm yuklansa +${money(l.wait)}` : `📷 rasm yo‘q${l.held ? `, to‘xtatildi ${money(l.wait)}` : ''}`}</span>}</td>
               </tr>
             ) : (
               <tr key={l.id} className="border-t border-line">
