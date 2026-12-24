@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Package, Recycle, Move, List as ListIcon, Minus, Plus, X, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { Package, Recycle, Move, List as ListIcon, Minus, Plus, X, ChevronDown, ChevronUp, Trash2, ClipboardPaste, History as HistoryIcon, Upload } from 'lucide-react';
 import { db, http } from '@/lib/api';
 import { useAction } from '@/lib/hooks';
 import { toast } from 'sonner';
 import { productImageUrl } from '@/components/ProductThumb';
+import { useProductPaste } from '@/lib/productImage';
+import { useOrg } from '@/lib/auth';
 import { dmyhm, money } from '@/lib/format';
 import { navigate } from '@/lib/router';
 import type { Product, StockDoc, StockHistoryRow } from '@/lib/types';
 import { Drawer, Empty, Spinner, cx } from '@/components/ui';
 import { DOC_TYPE, WRITEOFF_REASON, fmtQty, type WhCtx } from './common';
+
+const IMG_BTN = 'inline-flex h-7 flex-1 items-center justify-center gap-1 rounded-md bg-white px-1 text-xs hover:bg-muted';
 
 type Filter = 'all' | 'ok' | 'low' | 'out' | 'neg';
 
@@ -20,6 +24,10 @@ export function Stock({ wh }: { wh: WhCtx }) {
   const [q, setQ] = useState('');
   const [f, setF] = useState<Filter>('all');
   const [hist, setHist] = useState<Product | null>(null);
+  // Tovarni bir marta bosib Ctrl+V — rasm yuklanadi (ombor sozlamalari huquqi borlarga).
+  const { can: may } = useOrg();
+  const canImg = may('warehouse.admin');
+  const img = useProductPaste(wh.prodMap, !canImg || !!hist);
   const all = whId === 'all';
   const actWh = all ? mine.find((w) => w.is_main) ?? mine[0] : wh.whMap.get(whId);
   const qtyIn = (p: string) => (all ? wh.warehouses.reduce((a, w) => a + wh.qtyOf(p, w.id), 0) : wh.qtyOf(p, whId));
@@ -138,13 +146,28 @@ export function Stock({ wh }: { wh: WhCtx }) {
               const can = wh.canEdit(actWh);
               const inCart = cart[p.id] ?? 0;
               return (
-                <article key={p.id} className={cx('relative flex flex-col overflow-hidden rounded-xl border', inCart ? 'border-bad ring-2 ring-bad/20' : 'border-line', ' shadow-[0_1px_2px_rgba(7,18,30,.04),0_4px_12px_rgba(7,18,30,.06)]', st === 'out' ? 'bg-[#fff5f5]' : 'bg-white')}>
+                <article key={p.id} className={cx('relative flex flex-col overflow-hidden rounded-xl border', img.sel === p.id ? 'border-primary ring-2 ring-primary/40' : inCart ? 'border-bad ring-2 ring-bad/20' : 'border-line', ' shadow-[0_1px_2px_rgba(7,18,30,.04),0_4px_12px_rgba(7,18,30,.06)]', st === 'out' ? 'bg-[#fff5f5]' : 'bg-white')}>
                   <div className="flex h-[26px] items-center px-3 text-[13px] font-semibold text-white" style={{ background: barColor }}>{bar}</div>
                   {inCart > 0 && <span className="absolute top-9 right-2 rounded-full bg-bad px-2.5 py-1 text-sm font-bold text-white shadow">−{inCart}</span>}
-                  <button type="button" onClick={() => setHist(p)} aria-label={`${p.name}: tovar tarixi`} className="grid h-[170px] w-full place-items-center">
+                  <button type="button" onClick={() => (canImg ? img.setSel(img.sel === p.id ? null : p.id) : setHist(p))} aria-pressed={canImg ? img.sel === p.id : undefined}
+                    aria-label={canImg ? `${p.name}: rasm qo‘yish uchun tanlash` : `${p.name}: tovar tarixi`} title={canImg ? 'Bosing va Ctrl+V — rasm qo‘yiladi' : 'Tovar tarixi'} className="grid h-[170px] w-full place-items-center">
                     {p.image_path ? <img src={productImageUrl(p.id, p.image_path)!} alt="" loading="lazy" className={cx('h-[150px] w-[90%] object-contain', st === 'out' && 'opacity-60')} />
                       : <Package size={88} strokeWidth={1.4} className={st === 'out' ? 'text-[#e5c4c4]' : 'text-[#c3ccd5]'} />}
                   </button>
+                  {img.busy.has(p.id) && <div className="absolute inset-x-0 top-[26px] grid h-[170px] place-items-center bg-white/75"><Spinner /></div>}
+                  {canImg && (img.sel === p.id ? (
+                    <div className="mx-2 mb-2 flex flex-col gap-1.5 rounded-lg bg-primary-soft p-1.5">
+                      <span className="text-center text-xs font-medium text-[#006b93]">Ctrl+V bosing — rasm qo‘yiladi</span>
+                      <span className="flex gap-1">
+                        <button type="button" disabled={img.busy.has(p.id)} onClick={() => void img.pasteButton(p)} className={IMG_BTN}><ClipboardPaste size={13} />Joylash</button>
+                        <label className={cx(IMG_BTN, 'cursor-pointer')}><Upload size={13} />Fayl
+                          <input type="file" accept="image/*" disabled={img.busy.has(p.id)} aria-label={`${p.name}: rasm faylini tanlash`} className="sr-only" onChange={(e) => { const x = e.target.files?.[0]; if (x) void img.upload(p, x); e.target.value = ''; }} /></label>
+                        <button type="button" onClick={() => setHist(p)} className={IMG_BTN}><HistoryIcon size={13} />Tarix</button>
+                      </span>
+                    </div>
+                  ) : (
+                    <button type="button" onClick={() => setHist(p)} aria-label={`${p.name}: tovar tarixi`} title="Tovar tarixi" className="absolute top-[32px] left-2 grid h-8 w-8 place-items-center rounded-md bg-white/85 text-sub hover:text-primary"><HistoryIcon size={16} /></button>
+                  ))}
                   <div className="flex flex-1 flex-col gap-1 px-3 pb-3">
                     <div className={cx('self-end font-semibold', st === 'out' ? 'text-lg text-bad' : st === 'low' ? 'text-[15px] text-warn' : 'text-[15px] text-primary-hover')}>{qtyText}</div>
                     <div className={cx('text-[15px] font-semibold', st === 'out' ? 'text-bad' : 'text-primary-hover')}>{p.name}</div>

@@ -7,6 +7,7 @@ import { initials, qty as fq } from '@/lib/format';
 import type { Brand, CalcCard, Counterparty, PriceItem, Product, ProductCategory, ProductWhSetting, Warehouse } from '@/lib/types';
 import { CounterpartyForm } from '@/components/CounterpartyForm';
 import { ProductThumb, productImageUrl } from '@/components/ProductThumb';
+import { uploadProductImage, usePasteImage, useProductPaste } from '@/lib/productImage';
 import { Button, Card, Confirm, Empty, Field, Input, Modal, Select, Switch, Textarea, UnderTabs, cx } from '@/components/ui';
 import type { WhCtx } from './common';
 import { downloadCsv } from './Docs';
@@ -149,6 +150,7 @@ function Products({ wh }: { wh: WhCtx }) {
   const [delCat, setDelCat] = useState<ProductCategory | null>(null);
   const [prod, setProd] = useState<Product | 'new' | null>(null);
   const [arch, setArch] = useState(false);
+  const img = useProductPaste(wh.prodMap, !!prod || !!folder || !!delCat);   // qatorni bosib Ctrl+V — rasm yuklanadi
   const [f, setF] = useState({ name: '', brand: '', sku: '', barcode: '', unit: '' });
   const removeCat = useAction((c: ProductCategory) => db.remove('product_categories', c.id), { invalidate: ['product_categories', 'products'], success: 'Toifa o‘chirildi', onDone: () => { setDelCat(null); setSel(null); } });
 
@@ -201,6 +203,7 @@ function Products({ wh }: { wh: WhCtx }) {
             className="grid h-8 w-8 place-items-center rounded-lg text-sub hover:bg-muted"><Download size={16} /></button>
           <Button variant="primary" size="sm" onClick={() => setProd('new')}><Plus size={15} /> Tovar qo‘shish</Button>
         </div>
+        <span className="text-xs text-sub">Rasm qo‘yish: rasmni nusxalang, tovar qatorini bir marta bosing va <b>Ctrl+V</b> qiling.</span>
         <Card className="overflow-x-auto">
           <table className="w-full border-collapse text-sm">
             <thead className="bg-muted text-left text-xs font-semibold text-sub">
@@ -213,8 +216,9 @@ function Products({ wh }: { wh: WhCtx }) {
             <tbody>
               {rows.length === 0 && <tr><td colSpan={8} className="p-8 text-center text-sub">Bu toifada tovar yo‘q.</td></tr>}
               {rows.map((p) => (
-                <tr key={p.id} className={cx('border-t border-line hover:bg-surface', p.archived && 'opacity-50')}>
-                  <td className="px-2 py-2 font-medium"><span className="flex items-center gap-2"><ProductThumb id={p.id} path={p.image_path} size={28} />{p.name}</span></td>
+                <tr key={p.id} aria-selected={img.sel === p.id} onClick={(e) => { if (!(e.target as HTMLElement).closest('button')) img.setSel(p.id); }}
+                  className={cx('cursor-pointer border-t border-line', img.sel === p.id ? 'bg-primary-soft' : 'hover:bg-surface', p.archived && 'opacity-50')}>
+                  <td className="px-2 py-2 font-medium"><span className="flex items-center gap-2"><ProductThumb id={p.id} path={p.image_path} size={28} /><span>{p.name}{img.sel === p.id && <span className="block text-xs font-normal text-[#006b93]">{img.busy.has(p.id) ? 'Yuklanmoqda…' : 'Ctrl+V bosing — rasm qo‘yiladi'}</span>}</span></span></td>
                   <td className="px-2 py-2">{wh.brandMap.get(p.brand_id ?? '')?.name}</td>
                   <td className="px-2 py-2 text-sub">{p.sku}</td>
                   <td className="px-2 py-2 text-sub">{p.barcode}</td>
@@ -281,6 +285,7 @@ export function ProductModal({ wh, p, defCat, onClose, initialName, onSaved }: {
   // Rasm: tanlangan fayl tovar saqlangandan keyin yuklanadi (yangi tovarda id hali yo'q).
   const [img, setImg] = useState<File | null>(null);
   const [dropImg, setDropImg] = useState(false);
+  usePasteImage((file) => { setImg(file); setDropImg(false); });   // oyna ochiqligida ham Ctrl+V ishlaydi
   const preview = useMemo(() => (img ? URL.createObjectURL(img) : null), [img]);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
   const curImg = dropImg ? null : productImageUrl(p?.id ?? '', p?.image_path);
@@ -290,8 +295,7 @@ export function ProductModal({ wh, p, defCat, onClose, initialName, onSaved }: {
     const saved = p ? await db.update<Product>('products', p.id, row) : await db.insert<Product>('products', row);
     await db.insertMany('product_wh_settings', Object.values(lim).map((s) => ({ product_id: saved.id, warehouse_id: s.warehouse_id, visible: s.visible, min_qty: Number(s.min_qty) || 0, order_qty: Number(s.order_qty) || 0, location: s.location || null })));
     if (img) {
-      const fd = new FormData(); fd.append('file', img);
-      const r = await http.post<{ image_path: string }>(`/api/products/${saved.id}/image`, fd);
+      const r = await uploadProductImage(saved.id, img);
       saved.image_path = r.image_path;
     } else if (dropImg && p?.image_path) await http.del(`/api/products/${saved.id}/image`);
     return saved;
@@ -317,7 +321,7 @@ export function ProductModal({ wh, p, defCat, onClose, initialName, onSaved }: {
                   onChange={(e) => { const file = e.target.files?.[0]; if (file) { setImg(file); setDropImg(false); } e.target.value = ''; }} />
               </label>
               {(preview || curImg) && <button type="button" onClick={() => { setImg(null); setDropImg(!!p?.image_path); }} className="text-xs text-bad">Rasmni olib tashlash</button>}
-              <span className="text-xs text-sub">«Material xarajat»da shifokorga ko‘rinadi</span>
+              <span className="text-xs text-sub">Yoki rasmni nusxalab, Ctrl+V bosing</span>
             </span>
           </div>
           <Field label="Tovar nomi *">{(id) => <Input id={id} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />}</Field>
