@@ -82,7 +82,9 @@ cd /opt/tish-duxtir/deploy && docker compose up -d --build --force-recreate api 
 
 Holat va jurnal `deploy/update/` papkasida saqlanadi.
 
-### Claude MCP (faqat o'qish)
+### Claude MCP
+
+Bazadan faqat o'qiydi. Yagona yozish amali — `mahsulot_rasmini_qoyish`: ombordagi rasmsiz tovarga rasm qo'yadi (API orqali, xodim qo'ygan rasmga tegmaydi). Ko'rish va olib tashlash: Ombor → ⚙ → Tovarlar → «Claude qo'ygan rasmlar».
 
 Claude (claude.ai) klinika bazasidan o'qib, hisob-kitob qilib javob berishi uchun alohida servis. Bazaga faqat SELECT huquqi bor `tishduxtir_mcp` foydalanuvchisi bilan ulanadi. Har so'rovga 5 soniya va 500 qator chegarasi qo'yilgan. Maxfiy ustunlar (parol xeshlari, agent kalitlari, ulash kodlari) ko'rinmaydi.
 

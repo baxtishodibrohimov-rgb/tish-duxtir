@@ -26,6 +26,7 @@ import { vaultRoutes } from './routes/vault.js';
 import { updateRoutes } from './routes/update.js';
 import { startVaultScheduler } from './vault.js';
 import { startRecallScheduler } from './recall.js';
+import { mcpImageRoutes } from './routes/mcpimage.js';
 import { startPhotoScheduler } from './photos.js';
 import { startArchiveScheduler } from './archive.js';
 import { startScanQueue } from './scans.js';
@@ -96,6 +97,7 @@ export async function buildApp() {
   await recallRoutes(app);
   await captureRoutes(app);
   await vaultRoutes(app);
+  await mcpImageRoutes(app);
   await updateRoutes(app);
   startRecallScheduler(app.log);
   startPhotoScheduler(app.log);

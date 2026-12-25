@@ -1,7 +1,8 @@
-// Claude uchun toollar. Hammasi faqat o'qiydi; summalar so'mda (butun son), vaqt Toshkent bo'yicha.
+// Claude uchun toollar. Hammasi faqat o'qiydi (bittasidan tashqari: mahsulot_rasmini_qoyish — API orqali); summalar so'mda (butun son), vaqt Toshkent bo'yicha.
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { rows, first, read, safeSelect, MAX_ROWS } from './db.js';
+import { imageToken } from './token.js';
 
 const DATE = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Sana YYYY-MM-DD ko‘rinishida bo‘lsin');
 const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
@@ -52,6 +53,27 @@ async function findPatient(org: string, key: string) {
 export function registerTools(server: McpServer, org: string) {
   // SDK ning umumiy turlari tsc ni juda chuqur ichkariga olib ketadi — oddiy turdagi o'ram.
   const reg = server.registerTool.bind(server) as unknown as (name: string, cfg: Record<string, unknown>, cb: (a: any) => Promise<unknown>) => void;
+  // ------------------------------------------------------------------ yagona yozish amali
+  // Baza ulanishi bu yerda ham faqat o'qiydi: rasmni API servisi yuklab oladi, tekshiradi va saqlaydi.
+  reg('mahsulot_rasmini_qoyish', {
+    title: 'Ombordagi rasmsiz tovarga rasm qo‘yish',
+    description: `Ombordagi bitta tovarga internetdagi rasmni qo'yadi. Faqat rasmi YO'Q tovarga (yoki rasmini avval shu tool qo'ygan bo'lsa — almashtiradi); xodim qo'ygan rasmga tegmaydi. Qoldiq, narx va pulga tegmaydi.
+Faqat foydalanuvchi aniq so'raganda chaqiring. Avval rasmni o'zingiz ko'rib, aynan shu tovar (brend, turi, o'lchami) ekanini tekshiring; ishonchingiz komil bo'lmasa — qo'ymang va foydalanuvchiga ayting.
+Rasmsizlar ro'yxati: sql_sorov — select p.id, p.name, b.name brend, p.sku from products p left join brands b on b.id = p.brand_id where not p.archived and p.image_path is null.
+rasm_url — rasm faylining o'ziga to'g'ridan-to'g'ri https havola (JPG, PNG, WEBP, 5 MB gacha), sahifa havolasi emas. Har biri jurnalga yoziladi, rahbar dasturda olib tashlay oladi.`,
+    inputSchema: { mahsulot_id: z.string().uuid().describe('products.id'), rasm_url: z.string().url().max(2000).describe('Rasm fayliga https havola'), kim: z.string().max(100).optional().describe('Jurnal uchun: kim qo‘ydi, masalan "Claude"') },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  }, wrap(async (a: { mahsulot_id: string; rasm_url: string; kim?: string }) => {
+    const pw = decodeURIComponent(new URL(process.env.MCP_DATABASE_URL ?? '').password);
+    const r = await fetch(`${process.env.MCP_API_URL || 'http://api:3000'}/api/mcp/product-image`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${imageToken(pw)}` }, signal: AbortSignal.timeout(28_000),
+      body: JSON.stringify({ org_id: org, product_id: a.mahsulot_id, url: a.rasm_url, who: a.kim?.trim() || 'Claude' }),
+    }).catch(() => { throw new Error('Dastur serveri javob bermadi'); });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error ?? `Dastur xatosi (${r.status})`);
+    return j;
+  }));
+
   // ------------------------------------------------------------------ ro'yxatlar
   reg('klinika_royxatlari', {
     title: 'Filiallar, shifokorlar, kreslolar, kassalar',

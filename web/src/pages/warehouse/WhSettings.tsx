@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { Check, X, ChevronDown, ChevronRight, Folder, FolderPlus, Pencil, Plus, Trash2, Archive, Download, Image as ImageIcon, Upload } from 'lucide-react';
 import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
-import { initials, qty as fq } from '@/lib/format';
+import { dmyhm, initials, qty as fq } from '@/lib/format';
 import type { Brand, CalcCard, Counterparty, PriceItem, Product, ProductCategory, ProductWhSetting, Warehouse } from '@/lib/types';
 import { CounterpartyForm } from '@/components/CounterpartyForm';
 import { ProductThumb, productImageUrl } from '@/components/ProductThumb';
@@ -198,7 +199,8 @@ function Products({ wh }: { wh: WhCtx }) {
       <div className="flex min-w-0 flex-col gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div className="text-sm text-sub"><button type="button" className="text-primary" onClick={() => setSel(null)}>Toifalar</button>{sel && ` / ${path(sel)}`}</div>
-          <label className="ml-auto flex items-center gap-1.5 text-sm text-sub"><input type="checkbox" checked={arch} onChange={(e) => setArch(e.target.checked)} /> Arxiv</label>
+          <span className="ml-auto" /><AiImages />
+          <label className="flex items-center gap-1.5 text-sm text-sub"><input type="checkbox" checked={arch} onChange={(e) => setArch(e.target.checked)} /> Arxiv</label>
           <button type="button" aria-label="Excel’ga yuklab olish" title="Excel’ga yuklab olish" onClick={() => downloadCsv('Tovarlar.csv', [['Nomi', 'Brend', 'Artikul', 'Shtrix-kod', 'Birlik', 'Qadoq', 'Toifa'], ...rows.map((p) => [p.name, wh.brandMap.get(p.brand_id ?? '')?.name ?? '', p.sku ?? '', p.barcode ?? '', p.unit, p.pack_unit ? `${p.pack_qty} ${p.unit} / ${p.pack_unit}` : '', path(p.category_id)])])}
             className="grid h-8 w-8 place-items-center rounded-lg text-sub hover:bg-muted"><Download size={16} /></button>
           <Button variant="primary" size="sm" onClick={() => setProd('new')}><Plus size={15} /> Tovar qo‘shish</Button>
@@ -240,6 +242,36 @@ function Products({ wh }: { wh: WhCtx }) {
       <Confirm open={!!delCat} danger yes="O‘chirish" onNo={() => setDelCat(null)} onYes={() => delCat && removeCat.mutate(delCat)} loading={removeCat.isPending}
         text={`«${delCat?.name}» toifasi va uning ichki papkalari o‘chiriladi. Tovarlar o‘chmaydi — toifasiz qoladi.`} />
     </div>
+  );
+}
+
+interface AiImg { id: string; name: string; image_path: string; source_url: string; who: string; created_at: string }
+/** Claude (ulagich orqali) qo'ygan rasmlar: ko'zdan kechirish va noto'g'risini olib tashlash. */
+function AiImages() {
+  const [open, setOpen] = useState(false);
+  const q = useQuery({ queryKey: ['products', 'ai-images'], queryFn: () => http.get<AiImg[]>('/api/product-image-log') });
+  const del = useAction((id: string) => http.del(`/api/products/${id}/image`), { invalidate: ['products'], success: 'Rasm olib tashlandi' });
+  const list = q.data ?? [];
+  if (!list.length && !open) return null;
+  return (
+    <>
+      <Button size="sm" onClick={() => setOpen(true)}><ImageIcon size={14} /> Claude qo‘ygan rasmlar: {list.length}</Button>
+      {open && (
+        <Modal open onClose={() => setOpen(false)} title={`Claude qo‘ygan rasmlar: ${list.length}`} width={980} footer={<Button onClick={() => setOpen(false)}>Yopish</Button>}>
+          <p className="m-0 mb-3 text-sm text-sub">Rasm tovarga mos kelmasa, «Olib tashlash»ni bosing.</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
+            {list.map((x) => (
+              <div key={x.id} className="flex flex-col gap-1.5 rounded-xl border border-line p-2">
+                <img src={productImageUrl(x.id, x.image_path)!} alt="" loading="lazy" className="h-[140px] w-full object-contain" />
+                <b className="text-sm">{x.name}</b>
+                <span className="truncate text-xs text-sub" title={x.source_url}>{dmyhm(x.created_at)} · {new URL(x.source_url).hostname}</span>
+                <Button size="sm" className="mt-auto" disabled={del.isPending} aria-label={`${x.name}: rasmni olib tashlash`} onClick={() => del.mutate(x.id)}><Trash2 size={13} /> Olib tashlash</Button>
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
+    </>
   );
 }
 
