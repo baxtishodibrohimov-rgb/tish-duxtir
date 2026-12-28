@@ -1,4 +1,4 @@
-// Claude uchun MCP server (Streamable HTTP, holatsiz). Bazadan faqat o'qiydi; yozish amallari (tovar rasmi, bemor statusi, bemor tarixi) API orqali.
+// Claude uchun MCP server (Streamable HTTP, holatsiz). Bazadan faqat o'qiydi; yozish amallari (tovar rasmi, bemor statusi, chaqirish sanasi, bemor tarixi) API orqali.
 //   Manzil: https://mcp.<domen>/mcp/<MCP_KEY>   — kalit .env da, kodda yo'q.
 //   Kalit noto'g'ri bo'lsa — oddiy 404 (manzil borligini ham bildirmaydi).
 //   Ishga tushirish: node dist/mcp/index.js  (docker compose: mcp servisi)
@@ -79,7 +79,7 @@ const srv = http.createServer(async (req, res) => {
   try {
     const body = await readBody(req);
     const server = new McpServer({ name: 'tish-duxtir', version: '1.0.0' }, {
-      instructions: `Tish Duxtir stomatologiya klinikasining bazasi (faqat o'qish; faqat uchta yozish amali bor: mahsulot_rasmini_qoyish, bemor_statusini_ozgartirish va bemor_tarixiga_yozish — ularni faqat foydalanuvchi aniq so'raganda chaqiring; har yozuv jurnalga tushadi va dasturda bekor qilinadi). Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, moliya_hisoboti, lab_buyurtmalar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating.`,
+      instructions: `Tish Duxtir stomatologiya klinikasining bazasi (faqat o'qish; faqat to'rtta yozish amali bor: mahsulot_rasmini_qoyish, bemor_statusini_ozgartirish, bemor_chaqirish_sanasi va bemor_tarixiga_yozish — ularni faqat foydalanuvchi aniq so'raganda chaqiring; har yozuv jurnalga tushadi va dasturda bekor qilinadi). Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, moliya_hisoboti, lab_buyurtmalar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating.`,
     });
     registerTools(server, await org());
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

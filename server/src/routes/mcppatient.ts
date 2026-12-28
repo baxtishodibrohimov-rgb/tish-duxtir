@@ -1,4 +1,4 @@
-// Claude (MCP) uchun bemor kartasiga yozish: status qo'shish/olib tashlash va davolash tarixiga yozuv qo'shish.
+// Claude (MCP) uchun bemor kartasiga yozish: status qo'shish/olib tashlash, davolash tarixiga yozuv qo'shish, keyingi chaqirish sanasi.
 //   * Bir chaqiruv — bitta bemor. Boshqa maydonlar, qabul, akt va pulga tegmaydi.
 //   * Har biri mcp_patient_log ga yoziladi va dasturda bekor qilinadi (Bemorlar → «Claude yozuvlari»).
 import type { FastifyInstance } from 'fastify';
@@ -13,7 +13,7 @@ const Base = { org_id: z.string().uuid(), patient_id: z.string().uuid(), who: z.
 const limit = { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } };
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 const patient = async (c: any, id: string, org: string) => {
-  const p = await one<any>(c, 'select id, full_name, status_ids, reminder_since, home_branch_id from patients where id = $1 and org_id = $2 and deleted_at is null for update', [id, org]);
+  const p = await one<any>(c, 'select id, full_name, status_ids, reminder_since, home_branch_id, recall_on::text recall_on, recall_set_at from patients where id = $1 and org_id = $2 and deleted_at is null for update', [id, org]);
   if (!p) throw notFound('Bemor topilmadi');
   return p;
 };
@@ -59,6 +59,26 @@ export async function mcpPatientRoutes(app: FastifyInstance) {
     });
   });
 
+  app.post('/api/mcp/patient-recall', limit, async (req) => {
+    requireMcp(req);
+    const b = z.object({ ...Base, date: z.string().date('Sana YYYY-MM-DD ko‘rinishida bo‘lsin').nullable() }).parse(req.body);
+    return tx(null, async (c) => {
+      const p = await patient(c, b.patient_id, b.org_id);
+      if (p.recall_on === b.date) return { ok: true, bemor: p.full_name, ozgardi: false, chaqirish_sanasi: p.recall_on };
+      if (b.date) {
+        const t = await one<any>(c, `select $1::date < current_date past, $1::date > current_date + interval '5 years' far`, [b.date]);
+        if (t.past) throw bad('Chaqirish sanasi o‘tib ketgan kun bo‘lmasin');
+        if (t.far) throw bad('Chaqirish sanasi juda uzoq (5 yilgacha)');
+      }
+      await c.query('update patients set recall_on = $2 where id = $1', [p.id, b.date]);
+      const d = (x: string | null) => (x ? x.split('-').reverse().join('.') : 'sana yo‘q');
+      const summary = `${d(p.recall_on)} → ${d(b.date)}`;
+      await c.query(`insert into mcp_patient_log (org_id, patient_id, kind, summary, old_recall_on, new_recall_on, old_recall_set_at, who)
+                     values ($1, $2, 'recall', $3, $4, $5, $6, $7)`, [b.org_id, p.id, summary, p.recall_on, b.date, p.recall_set_at, b.who]);
+      return { ok: true, bemor: p.full_name, ozgardi: true, avvalgi: p.recall_on, chaqirish_sanasi: b.date };
+    });
+  });
+
   // Dasturda: jurnal va bekor qilish.
   app.get('/api/mcp-patient-log', async (req) => {
     const m = requireMember(req);
@@ -74,7 +94,7 @@ export async function mcpPatientRoutes(app: FastifyInstance) {
     if (!can(m, 'patients.edit')) throw forbidden();
     const id = z.string().uuid().parse(req.params.id);
     return tx(m.user_id, async (c) => {
-      const l = await one<any>(c, 'select * from mcp_patient_log where id = $1 and org_id = $2 for update', [id, m.org_id]);
+      const l = await one<any>(c, 'select *, old_recall_on::text old_recall_on, new_recall_on::text new_recall_on from mcp_patient_log where id = $1 and org_id = $2 for update', [id, m.org_id]);
       if (!l) throw notFound();
       if (l.reverted_at) throw bad('Bu yozuv allaqachon bekor qilingan');
       if (l.kind === 'status') {
@@ -83,6 +103,12 @@ export async function mcpPatientRoutes(app: FastifyInstance) {
         await c.query('update patients set status_ids = $2 where id = $1', [p.id, l.old_status_ids]);
         // Trigger eslatish vaqtini bugunga qo'yadi — asl vaqtini qaytaramiz.
         await c.query('update patients set reminder_since = $2 where id = $1', [p.id, l.old_reminder_since]);
+      } else if (l.kind === 'recall') {
+        const p = await patient(c, l.patient_id, m.org_id);
+        if (p.recall_on !== l.new_recall_on) throw bad('Chaqirish sanasi shundan keyin yana o‘zgargan — bemor kartasida qo‘lda to‘g‘rilang');
+        await c.query('update patients set recall_on = $2 where id = $1', [p.id, l.old_recall_on]);
+        // Trigger belgilangan vaqtni bugunga qo'yadi — asl vaqtini qaytaramiz.
+        await c.query('update patients set recall_set_at = $2 where id = $1', [p.id, l.old_recall_set_at]);
       } else {
         const r = await one<any>(c, `select r.title, r.description, exists (select 1 from record_comments k where k.record_id = r.id)
                                             or exists (select 1 from record_files f where f.record_id = r.id) used

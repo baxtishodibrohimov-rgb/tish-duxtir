@@ -94,6 +94,17 @@ Har o'zgarish jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude 
   }, wrap(async (a: { bemor_id: string; status_id: string; amal: string; kim?: string }) =>
     post('patient-status', { patient_id: a.bemor_id, status_id: a.status_id, on: a.amal === 'qoshish', who: a.kim?.trim() || 'Claude' })));
 
+  reg('bemor_chaqirish_sanasi', {
+    title: 'Bemorning keyingi chaqirish sanasini o‘zgartirish',
+    description: `Bitta bemorning keyingi chaqirish (kelish) sanasini qo'yadi, o'zgartiradi yoki olib tashlaydi. Bu qabul (vizit) yaratmaydi — bemor shu sanada chaqiriladiganlar ro'yxatiga tushadi.
+Sana qo'yilsa, bemor eslatish statusi bo'yicha emas, shu sana bo'yicha chaqiriladi.
+Faqat foydalanuvchi aniq so'raganda chaqiring. Bemorni bemor_qidirish bilan toping; bir nechta o'xshash bemor chiqsa — qaysi biri ekanini so'rang. Hozirgi sana — bemor_kartasi → chaqirish_sanasi.
+Har o'zgarish jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
+    inputSchema: { bemor_id: z.string().uuid().describe('patients.id'), sana: z.string().date().nullable().describe('YYYY-MM-DD, bugundan boshlab; null — sanani olib tashlash'), kim: KIM },
+    annotations: WR,
+  }, wrap(async (a: { bemor_id: string; sana: string | null; kim?: string }) =>
+    post('patient-recall', { patient_id: a.bemor_id, date: a.sana, who: a.kim?.trim() || 'Claude' })));
+
   reg('bemor_tarixiga_yozish', {
     title: 'Bemor tarixiga yozuv qo‘shish',
     description: `Bitta bemorning kartasidagi «Davolash tarixi»ga yangi yozuv qo'shadi. Mavjud yozuvlarni o'zgartirmaydi va o'chirmaydi; akt, narx va pulga tegmaydi.
