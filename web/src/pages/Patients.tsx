@@ -9,6 +9,7 @@ import { ChevronDown } from 'lucide-react';
 import { Link, navigate, useQueryParam, useTitle } from '@/lib/router';
 import { SCAN_KIND, ScanList } from '@/components/ScanList';
 import type { Patient, PatientStatus } from '@/lib/types';
+import { ClaudeLog } from '@/components/ClaudeLog';
 import { Button, Empty, PageLoader, TD, TH, cx } from '@/components/ui';
 
 const PAGE = 50;
@@ -56,8 +57,9 @@ export function Patients() {
           </select>
           <ChevronDown size={16} className="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-sub" />
         </div>
+        {can('patients.edit') && <span className="ml-auto"><ClaudeLog /></span>}
         {can('patients.edit') && (
-          <button type="button" onClick={() => setImp(true)} className="ml-auto inline-flex h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 md:h-7 text-sm font-medium hover:bg-muted"><FileSpreadsheet size={16} className="text-[#15803d]" /> Ro‘yxatdan qo‘shish</button>
+          <button type="button" onClick={() => setImp(true)} className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-line bg-white px-3 md:h-7 text-sm font-medium hover:bg-muted"><FileSpreadsheet size={16} className="text-[#15803d]" /> Ro‘yxatdan qo‘shish</button>
         )}
         {can('patients.edit') && (
           <Link to="/patients/new" className="ml-2 inline-flex h-10 items-center gap-1.5 rounded-lg bg-primary px-3 md:h-7 text-sm font-medium !text-white no-underline hover:bg-primary-hover"><Plus size={16} /> Yangi bemor</Link>

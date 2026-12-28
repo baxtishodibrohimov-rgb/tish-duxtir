@@ -53,7 +53,17 @@ async function findPatient(org: string, key: string) {
 export function registerTools(server: McpServer, org: string) {
   // SDK ning umumiy turlari tsc ni juda chuqur ichkariga olib ketadi — oddiy turdagi o'ram.
   const reg = server.registerTool.bind(server) as unknown as (name: string, cfg: Record<string, unknown>, cb: (a: any) => Promise<unknown>) => void;
-  // ------------------------------------------------------------------ yagona yozish amali
+  // ------------------------------------------------------------------ yozish amallari (API orqali)
+  const post = async (path: string, body: Record<string, unknown>) => {
+    const pw = decodeURIComponent(new URL(process.env.MCP_DATABASE_URL ?? '').password);
+    const r = await fetch(`${process.env.MCP_API_URL || 'http://api:3000'}/api/mcp/${path}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${imageToken(pw)}` }, signal: AbortSignal.timeout(28_000),
+      body: JSON.stringify({ org_id: org, ...body }),
+    }).catch(() => { throw new Error('Dastur serveri javob bermadi'); });
+    const j: any = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error ?? `Dastur xatosi (${r.status})`);
+    return j;
+  };
   // Baza ulanishi bu yerda ham faqat o'qiydi: rasmni API servisi yuklab oladi, tekshiradi va saqlaydi.
   reg('mahsulot_rasmini_qoyish', {
     title: 'Ombordagi tovarga rasm qo‘yish',
@@ -67,15 +77,33 @@ rasm_url — rasm faylining o'ziga to'g'ridan-to'g'ri https havola (JPG, PNG, WE
       almashtirish: z.boolean().optional().describe('true — xodim qo‘ygan rasm ham almashadi (eskisi saqlanadi)'), kim: z.string().max(100).optional().describe('Jurnal uchun: kim qo‘ydi, masalan "Claude"') },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, wrap(async (a: { mahsulot_id: string; rasm_url?: string; rasm_base64?: string; almashtirish?: boolean; kim?: string }) => {
-    const pw = decodeURIComponent(new URL(process.env.MCP_DATABASE_URL ?? '').password);
-    const r = await fetch(`${process.env.MCP_API_URL || 'http://api:3000'}/api/mcp/product-image`, {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${imageToken(pw)}` }, signal: AbortSignal.timeout(28_000),
-      body: JSON.stringify({ org_id: org, product_id: a.mahsulot_id, url: a.rasm_url, data: a.rasm_base64, replace: a.almashtirish ?? false, who: a.kim?.trim() || 'Claude' }),
-    }).catch(() => { throw new Error('Dastur serveri javob bermadi'); });
-    const j: any = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error ?? `Dastur xatosi (${r.status})`);
-    return j;
+    return post('product-image', { product_id: a.mahsulot_id, url: a.rasm_url, data: a.rasm_base64, replace: a.almashtirish ?? false, who: a.kim?.trim() || 'Claude' });
   }));
+
+  const WR = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const KIM = z.string().max(100).optional().describe('Jurnal uchun: kim yozdi, masalan "Claude"');
+  reg('bemor_statusini_ozgartirish', {
+    title: 'Bemor statusini o‘zgartirish',
+    description: `Bitta bemorga status qo'shadi yoki undan olib tashlaydi (Ortodontiya, "3 oydan keyin eslatish" va h.k.). Boshqa hech narsaga tegmaydi.
+Eslatish statusi bittagina bo'ladi: yangisi eskisining o'rniga tushadi va muddat bugundan sanaladi.
+Faqat foydalanuvchi aniq so'raganda chaqiring. Bemorni bemor_qidirish bilan toping; bir nechta o'xshash bemor chiqsa — qaysi biri ekanini so'rang. Statuslar id'si — klinika_royxatlari.
+Har o'zgarish jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
+    inputSchema: { bemor_id: z.string().uuid().describe('patients.id'), status_id: z.string().uuid().describe('klinika_royxatlari → statuslar.id'),
+      amal: z.enum(['qoshish', 'olib_tashlash']), kim: KIM },
+    annotations: WR,
+  }, wrap(async (a: { bemor_id: string; status_id: string; amal: string; kim?: string }) =>
+    post('patient-status', { patient_id: a.bemor_id, status_id: a.status_id, on: a.amal === 'qoshish', who: a.kim?.trim() || 'Claude' })));
+
+  reg('bemor_tarixiga_yozish', {
+    title: 'Bemor tarixiga yozuv qo‘shish',
+    description: `Bitta bemorning kartasidagi «Davolash tarixi»ga yangi yozuv qo'shadi. Mavjud yozuvlarni o'zgartirmaydi va o'chirmaydi; akt, narx va pulga tegmaydi.
+Faqat foydalanuvchi aniq so'raganda chaqiring va faqat u aytgan ma'lumotni yozing — tashxis yoki davolashni o'zingizdan qo'shmang. Bemorni bemor_qidirish bilan toping; bir nechta o'xshash bemor chiqsa — qaysi biri ekanini so'rang.
+Yozuv «Claude» nomidan ko'rinadi, jurnalga tushadi va dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
+    inputSchema: { bemor_id: z.string().uuid().describe('patients.id'), matn: z.string().min(1).max(5000).describe('Yozuv matni'),
+      sarlavha: z.string().max(200).optional().describe('Qisqa sarlavha, bo‘lmasa "Izoh"'), tish: z.string().max(100).optional().describe('Tish raqam(lar)i, masalan "36" yoki "11, 12"'), kim: KIM },
+    annotations: WR,
+  }, wrap(async (a: { bemor_id: string; matn: string; sarlavha?: string; tish?: string; kim?: string }) =>
+    post('patient-history', { patient_id: a.bemor_id, text: a.matn, title: a.sarlavha?.trim() || undefined, tooth: a.tish?.trim() || undefined, who: a.kim?.trim() || 'Claude' })));
 
   // ------------------------------------------------------------------ ro'yxatlar
   reg('klinika_royxatlari', {

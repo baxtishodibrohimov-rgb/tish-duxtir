@@ -15,7 +15,7 @@ interface HRecord {
   id: string; title: string | null; diagnosis: string | null; description: string | null; tooth: string | null; doctor_id: string | null;
   branch_id: string | null; created_at: string; act_id: string | null; act_status: 'draft' | 'closed' | 'cancelled' | null;
   mats: { name: string; unit: string; qty: number }[]; files: HFile[]; comments: HComment[];
-  details: WorkDetails | null;
+  details: WorkDetails | null; by_claude?: boolean;
 }
 interface WorkDetails {
   kind: 'works'; category: string | null; works: { name: string; price: number; qty?: number }[]; total: number; tooth: string | null;
@@ -90,12 +90,12 @@ export function HistoryTab({ p }: { p: Patient }) {
   );
 }
 
-function Avatar({ uid, size = 36 }: { uid: string | null; size?: number }) {
+function Avatar({ uid, size = 36, name }: { uid: string | null; size?: number; name?: string }) {
   const { members, memberName } = useOrg();
   const c = members.find((m) => m.user_id === uid)?.color ?? '#94a3b8';
   return (
     <span className="grid flex-none place-items-center rounded-full font-semibold text-white" style={{ width: size, height: size, background: c, fontSize: size * 0.33 }}>
-      {initials(memberName(uid)) || '?'}
+      {initials(name ?? memberName(uid)) || '?'}
     </span>
   );
 }
@@ -163,6 +163,7 @@ function StageCard({ r, p, canEdit, meId, isOwner }: { r: HRecord; p: Patient; c
   const [askDel, setAskDel] = useState(false);
   const [light, setLight] = useState<{ files: HFile[]; i: number } | null>(null);
   const title = r.title || r.diagnosis || 'Yozuv';
+  const by = r.by_claude && !r.doctor_id ? 'Claude' : undefined;
   const saveEd = useAction(() => db.update('treatment_records', r.id, { title: ed!.title.trim() || null, tooth: ed!.tooth.trim() || null, description: ed!.description.trim() || null }),
     { onDone: () => { setEd(null); void refresh(); } });
   const del = useAction(() => db.remove('treatment_records', r.id), { success: 'Bosqich o‘chirildi', onDone: () => { setAskDel(false); void refresh(); } });
@@ -170,14 +171,14 @@ function StageCard({ r, p, canEdit, meId, isOwner }: { r: HRecord; p: Patient; c
   return (
     <section className="overflow-hidden rounded-xl border border-line bg-white shadow-[0_1px_2px_rgba(7,18,30,.04)]">
       <header className="flex items-start gap-3 px-4 pt-3 pb-2.5">
-        <Avatar uid={r.doctor_id} size={38} />
+        <Avatar uid={r.doctor_id} size={38} name={by} />
         <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="m-0 text-[17px] leading-snug font-medium">
             {r.details?.category && <span className="font-normal text-sub">{r.details.category} › </span>}
             {canEdit && !r.act_id ? <button type="button" onClick={() => setEd({ title: r.title ?? r.diagnosis ?? '', tooth: r.tooth ?? '', description: r.description ?? '' })} className="text-left hover:text-primary-hover" title="Nomini o‘zgartirish">{title}</button> : title}{r.tooth && <span className="text-[#3d4858]"> {r.tooth}</span>}
             {r.act_status === 'cancelled' && <span className="ml-2 rounded-full bg-bad-soft px-2 py-0.5 align-middle text-xs font-medium text-bad">akt bekor qilingan</span>}
           </h3>
-          <span className="text-xs"><span className="text-primary-hover">{memberName(r.doctor_id)}</span><span className="ml-3 text-sub">{dmyhm(r.created_at)}</span></span>
+          <span className="text-xs"><span className="text-primary-hover">{by ?? memberName(r.doctor_id)}</span><span className="ml-3 text-sub">{dmyhm(r.created_at)}</span></span>
         </div>
         {canEdit && !r.act_id && (
           <span className="flex flex-none items-center gap-0.5">
@@ -206,7 +207,7 @@ function StageCard({ r, p, canEdit, meId, isOwner }: { r: HRecord; p: Patient; c
       {r.details?.kind === 'works' && !ed && <WorksBlock r={r} />}
       {(r.description || r.files.length > 0 || (r.mats.length > 0 && !r.details)) && !ed && (
         <div className="border-t border-line bg-[#f7f9fa] px-4 py-3">
-          <EntryHead uid={r.doctor_id} at={r.created_at} />
+          <EntryHead uid={r.doctor_id} at={r.created_at} name={by} />
           <div className="flex flex-col gap-2.5 pl-11">
             {r.description && <p className="m-0 text-sm leading-relaxed whitespace-pre-wrap text-[#3d4858]">{r.description}</p>}
             {r.mats.length > 0 && !r.details && (
@@ -278,12 +279,12 @@ function WorksBlock({ r }: { r: HRecord }) {
   );
 }
 
-function EntryHead({ uid, at, edited }: { uid: string | null; at: string; edited?: boolean }) {
+function EntryHead({ uid, at, edited, name }: { uid: string | null; at: string; edited?: boolean; name?: string }) {
   const { memberName } = useOrg();
   return (
     <div className="mb-1 flex items-center gap-2.5">
-      <Avatar uid={uid} size={30} />
-      <span className="text-xs"><span className="text-primary-hover">{memberName(uid)}</span><span className="ml-2.5 text-sub">{dmyhm(at)}{edited && ' *'}</span></span>
+      <Avatar uid={uid} size={30} name={name} />
+      <span className="text-xs"><span className="text-primary-hover">{name ?? memberName(uid)}</span><span className="ml-2.5 text-sub">{dmyhm(at)}{edited && ' *'}</span></span>
     </div>
   );
 }

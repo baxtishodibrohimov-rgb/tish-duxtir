@@ -1,4 +1,4 @@
-// Claude (MCP) uchun yagona yozish amali: tovarga rasm qo'yish (havoladan yoki tayyor fayl — base64).
+// Claude (MCP) uchun yozish amali: tovarga rasm qo'yish (havoladan yoki tayyor fayl — base64).
 //   * Xodim qo'ygan rasm faqat replace=true bilan almashadi; eski fayl o'chirilmaydi.
 //   * Faqat products.image_path / image_mime; har biri product_image_log ga yoziladi, dasturda qaytariladi yoki olib tashlanadi.
 import type { FastifyInstance } from 'fastify';
@@ -13,7 +13,7 @@ import { can } from '../perms.js';
 import { config } from '../config.js';
 import { bad, forbidden, notFound, HttpError } from '../errors.js';
 import { fetchImage } from '../fetchimage.js';
-import { imageToken } from '../mcp/token.js';
+import { requireMcp } from '../mcp/auth.js';
 
 const B64_MAX = 1_000_000;   // ~730 KB fayl (nginx-mcp.conf: so‘rov 1 MB gacha)
 const DRAWN = 'chizma';      // jurnalda havola o'rnida: rasm fayl ko'rinishida berilgan
@@ -24,12 +24,9 @@ function fromBase64(s: string) {
   return Buffer.from(t, 'base64');
 }
 
-const sha = (s: string) => crypto.createHash('sha256').update(s).digest();
-
 export async function mcpImageRoutes(app: FastifyInstance) {
   app.post('/api/mcp/product-image', { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } }, async (req) => {
-    const pw = process.env.MCP_DB_PASSWORD ?? '';
-    if (pw.length < 32 || !crypto.timingSafeEqual(sha(req.headers.authorization ?? ''), sha(`Bearer ${imageToken(pw)}`))) throw new HttpError(404, 'Topilmadi');
+    requireMcp(req);
     const b = z.object({ org_id: z.string().uuid(), product_id: z.string().uuid(), url: z.string().max(2000).optional(), data: z.string().max(B64_MAX, 'Rasm fayli katta (700 KB gacha)').optional(),
       replace: z.boolean().default(false), who: z.string().trim().min(1).max(100) }).parse(req.body);
     if (!b.url === !b.data) throw bad('rasm_url yoki rasm_base64 dan bittasini bering');

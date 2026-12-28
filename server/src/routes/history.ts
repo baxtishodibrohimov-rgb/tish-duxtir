@@ -23,6 +23,7 @@ export async function historyRoutes(app: FastifyInstance) {
     return tx(m.user_id, (c) => many(c, `
       select r.id, r.title, r.details, r.diagnosis, r.description, r.tooth, r.doctor_id, r.branch_id, r.created_at, r.act_id,
              a.status act_status,
+             exists (select 1 from mcp_patient_log g where g.record_id = r.id) by_claude,
              coalesce((select json_agg(json_build_object('name', p.name, 'unit', p.unit, 'qty', l.qty) order by l.position)
                          from stock_docs d join stock_doc_lines l on l.doc_id = d.id join products p on p.id = l.product_id
                         where r.act_id is not null and d.act_id = r.act_id and d.status = 'posted' and d.reversal_of is null), '[]') mats,
