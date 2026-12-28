@@ -1,4 +1,4 @@
-// Claude uchun MCP server (Streamable HTTP, holatsiz). Bazadan faqat o'qiydi; yagona yozish amali — rasmsiz tovarga rasm qo'yish.
+// Claude uchun MCP server (Streamable HTTP, holatsiz). Bazadan faqat o'qiydi; yagona yozish amali — tovarga rasm qo'yish.
 //   Manzil: https://mcp.<domen>/mcp/<MCP_KEY>   — kalit .env da, kodda yo'q.
 //   Kalit noto'g'ri bo'lsa — oddiy 404 (manzil borligini ham bildirmaydi).
 //   Ishga tushirish: node dist/mcp/index.js  (docker compose: mcp servisi)
@@ -79,7 +79,7 @@ const srv = http.createServer(async (req, res) => {
   try {
     const body = await readBody(req);
     const server = new McpServer({ name: 'tish-duxtir', version: '1.0.0' }, {
-      instructions: `Tish Duxtir stomatologiya klinikasining bazasi (faqat o'qish; yagona yozish amali — mahsulot_rasmini_qoyish: ombordagi rasmsiz tovarga rasm qo'yish, uni faqat foydalanuvchi aniq so'raganda chaqiring). Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, moliya_hisoboti, lab_buyurtmalar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating.`,
+      instructions: `Tish Duxtir stomatologiya klinikasining bazasi (faqat o'qish; yagona yozish amali — mahsulot_rasmini_qoyish: ombordagi tovarga rasm qo'yish, uni faqat foydalanuvchi aniq so'raganda chaqiring). Javoblarni o'zbek tilida bering, summalarni so'mda, minglik bo'shliq bilan (1 250 000 so'm). Avval tayyor toollardan foydalaning (bemor_qidirish, bemor_kartasi, qabullar, moliya_hisoboti, lab_buyurtmalar, klinika_royxatlari); ular yetmasa — baza_sxemasi, keyin sql_sorov. Bemorlarning shaxsiy ma'lumotlarini faqat so'ralganda ko'rsating.`,
     });
     registerTools(server, await org());
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

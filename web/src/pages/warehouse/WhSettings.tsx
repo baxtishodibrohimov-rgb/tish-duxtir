@@ -245,12 +245,14 @@ function Products({ wh }: { wh: WhCtx }) {
   );
 }
 
-interface AiImg { id: string; name: string; image_path: string; source_url: string; who: string; created_at: string }
+interface AiImg { log_id: string; has_old: boolean; id: string; name: string; image_path: string; source_url: string; who: string; created_at: string }
 /** Claude (ulagich orqali) qo'ygan rasmlar: ko'zdan kechirish va noto'g'risini olib tashlash. */
 function AiImages() {
   const [open, setOpen] = useState(false);
   const q = useQuery({ queryKey: ['products', 'ai-images'], queryFn: () => http.get<AiImg[]>('/api/product-image-log') });
   const del = useAction((id: string) => http.del(`/api/products/${id}/image`), { invalidate: ['products'], success: 'Rasm olib tashlandi' });
+  const back = useAction((id: string) => http.post(`/api/product-image-log/${id}/revert`), { invalidate: ['products'], success: 'Eski rasm qaytarildi' });
+  const from = (u: string) => { try { return new URL(u).hostname; } catch { return u; } };
   const list = q.data ?? [];
   if (!list.length && !open) return null;
   return (
@@ -258,14 +260,16 @@ function AiImages() {
       <Button size="sm" onClick={() => setOpen(true)}><ImageIcon size={14} /> Claude qo‘ygan rasmlar: {list.length}</Button>
       {open && (
         <Modal open onClose={() => setOpen(false)} title={`Claude qo‘ygan rasmlar: ${list.length}`} width={980} footer={<Button onClick={() => setOpen(false)}>Yopish</Button>}>
-          <p className="m-0 mb-3 text-sm text-sub">Rasm tovarga mos kelmasa, «Olib tashlash»ni bosing.</p>
+          <p className="m-0 mb-3 text-sm text-sub">Rasm tovarga mos kelmasa, «Olib tashlash»ni bosing. Oldin boshqa rasm turgan bo‘lsa, «Eskisini qaytarish» uni joyiga qo‘yadi.</p>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {list.map((x) => (
               <div key={x.id} className="flex flex-col gap-1.5 rounded-xl border border-line p-2">
                 <img src={productImageUrl(x.id, x.image_path)!} alt="" loading="lazy" className="h-[140px] w-full object-contain" />
                 <b className="text-sm">{x.name}</b>
-                <span className="truncate text-xs text-sub" title={x.source_url}>{dmyhm(x.created_at)} · {new URL(x.source_url).hostname}</span>
-                <Button size="sm" className="mt-auto" disabled={del.isPending} aria-label={`${x.name}: rasmni olib tashlash`} onClick={() => del.mutate(x.id)}><Trash2 size={13} /> Olib tashlash</Button>
+                <span className="truncate text-xs text-sub" title={x.source_url}>{dmyhm(x.created_at)} · {from(x.source_url)}</span>
+                <span className="mt-auto" />
+                {x.has_old && <Button size="sm" disabled={back.isPending} aria-label={`${x.name}: eski rasmni qaytarish`} onClick={() => back.mutate(x.log_id)}>Eskisini qaytarish</Button>}
+                <Button size="sm" disabled={del.isPending} aria-label={`${x.name}: rasmni olib tashlash`} onClick={() => del.mutate(x.id)}><Trash2 size={13} /> Olib tashlash</Button>
               </div>
             ))}
           </div>

@@ -56,18 +56,21 @@ export function registerTools(server: McpServer, org: string) {
   // ------------------------------------------------------------------ yagona yozish amali
   // Baza ulanishi bu yerda ham faqat o'qiydi: rasmni API servisi yuklab oladi, tekshiradi va saqlaydi.
   reg('mahsulot_rasmini_qoyish', {
-    title: 'Ombordagi rasmsiz tovarga rasm qo‘yish',
-    description: `Ombordagi bitta tovarga internetdagi rasmni qo'yadi. Faqat rasmi YO'Q tovarga (yoki rasmini avval shu tool qo'ygan bo'lsa — almashtiradi); xodim qo'ygan rasmga tegmaydi. Qoldiq, narx va pulga tegmaydi.
+    title: 'Ombordagi tovarga rasm qo‘yish',
+    description: `Ombordagi bitta tovarga rasm qo'yadi: internetdagi havoladan (rasm_url) yoki tayyor fayldan (rasm_base64, masalan chizilgan PNG) — ikkalasidan bittasi. Qoldiq, narx va pulga tegmaydi.
+Xodim qo'ygan rasm turgan tovarda faqat almashtirish: true bilan ishlaydi — buni foydalanuvchi shu tovar rasmini almashtirishni so'ragandagina bering. Eski rasm saqlanadi, dasturda qaytariladi.
 Faqat foydalanuvchi aniq so'raganda chaqiring. Avval rasmni o'zingiz ko'rib, aynan shu tovar (brend, turi, o'lchami) ekanini tekshiring; ishonchingiz komil bo'lmasa — qo'ymang va foydalanuvchiga ayting.
 Rasmsizlar ro'yxati: sql_sorov — select p.id, p.name, b.name brend, p.sku from products p left join brands b on b.id = p.brand_id where not p.archived and p.image_path is null.
-rasm_url — rasm faylining o'ziga to'g'ridan-to'g'ri https havola (JPG, PNG, WEBP, 5 MB gacha), sahifa havolasi emas. Har biri jurnalga yoziladi, rahbar dasturda olib tashlay oladi.`,
-    inputSchema: { mahsulot_id: z.string().uuid().describe('products.id'), rasm_url: z.string().url().max(2000).describe('Rasm fayliga https havola'), kim: z.string().max(100).optional().describe('Jurnal uchun: kim qo‘ydi, masalan "Claude"') },
+rasm_url — rasm faylining o'ziga to'g'ridan-to'g'ri https havola (JPG, PNG, WEBP, 5 MB gacha), sahifa havolasi emas. rasm_base64 — JPG/PNG/WEBP fayl, 700 KB gacha (SVG emas); eng uzun tomoni 1000 piksel yetarli. Har biri jurnalga yoziladi, dasturda qaytarish yoki olib tashlash mumkin.`,
+    inputSchema: { mahsulot_id: z.string().uuid().describe('products.id'), rasm_url: z.string().url().max(2000).optional().describe('Rasm fayliga https havola'),
+      rasm_base64: z.string().max(1_000_000).optional().describe('Rasm faylining base64 ko‘rinishi (data:image/png;base64, bilan ham mumkin)'),
+      almashtirish: z.boolean().optional().describe('true — xodim qo‘ygan rasm ham almashadi (eskisi saqlanadi)'), kim: z.string().max(100).optional().describe('Jurnal uchun: kim qo‘ydi, masalan "Claude"') },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  }, wrap(async (a: { mahsulot_id: string; rasm_url: string; kim?: string }) => {
+  }, wrap(async (a: { mahsulot_id: string; rasm_url?: string; rasm_base64?: string; almashtirish?: boolean; kim?: string }) => {
     const pw = decodeURIComponent(new URL(process.env.MCP_DATABASE_URL ?? '').password);
     const r = await fetch(`${process.env.MCP_API_URL || 'http://api:3000'}/api/mcp/product-image`, {
       method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${imageToken(pw)}` }, signal: AbortSignal.timeout(28_000),
-      body: JSON.stringify({ org_id: org, product_id: a.mahsulot_id, url: a.rasm_url, who: a.kim?.trim() || 'Claude' }),
+      body: JSON.stringify({ org_id: org, product_id: a.mahsulot_id, url: a.rasm_url, data: a.rasm_base64, replace: a.almashtirish ?? false, who: a.kim?.trim() || 'Claude' }),
     }).catch(() => { throw new Error('Dastur serveri javob bermadi'); });
     const j: any = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error ?? `Dastur xatosi (${r.status})`);
