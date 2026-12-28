@@ -6,7 +6,7 @@ import { useOrg } from '@/lib/auth';
 import { db, http } from '@/lib/api';
 import { useAction, useList, byId } from '@/lib/hooks';
 import { addDays, dmy, dmyhm, hm, initials, isoDate, money, movedAt, som } from '@/lib/format';
-import { useQueryParam, useTitle } from '@/lib/router';
+import { Link, navigate, useQueryParam, useTitle } from '@/lib/router';
 import type { Cashbox as Box, Counterparty, ExpenseCategory, MoneyMove, Patient } from '@/lib/types';
 import { CounterpartyForm, CpTypesModal, useCpTypes } from '@/components/CounterpartyForm';
 import { PatientPicker } from '@/components/PatientPicker';
@@ -23,6 +23,13 @@ const SUBS: { key: Sub; label: string; icon: typeof Banknote }[] = [
   { key: 'parties', label: 'Kontragentlar', icon: Users }, { key: 'expenses', label: 'Xarajatlar', icon: TrendingDown },
   { key: 'report', label: 'Hisobot', icon: Lock },
 ];
+
+/** Bemor ismi — bosilsa kartasi (davolash tarixi) ochiladi; «Orqaga» shu joyga qaytaradi (onOpen — qaytish holatini saqlaydi). */
+function PatientName({ id, name, onOpen }: { id: string | null | undefined; name: string; onOpen?: () => void }) {
+  const { can } = useOrg();
+  if (!id || !can('patients.view')) return <>{name}</>;
+  return <Link to={`/patients/${id}?tab=history&back=cashbox`} onClick={onOpen} title="Bemor kartasini ochish" className="font-medium">{name}</Link>;
+}
 
 /** "⬇ Excel" tugmasi — bosilganda .xlsx yuklab olinadi. */
 function XlsBtn({ onClick, label = 'Excel', title = 'Excel faylga yuklab olish' }: { onClick: () => void; label?: string; title?: string }) {
@@ -67,6 +74,7 @@ function PeriodPicker({ value, onChange }: { value: Period; onChange: (p: Period
   );
 }
 
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DAY = 86400000;
 const shift = (d: string, n: number) => isoDate(addDays(new Date(`${d}T00:00:00`), n));
 function presetList(): [string, Period][] {
@@ -122,7 +130,11 @@ export function Cashbox() {
   const [period, setPeriod] = useState<Period>({ from: today(), to: today() });
   // har ochilganda — bugun; qo'ng'iroqchadagi "kassa yopilmagan" eslatmasidan ?date=... bilan o'sha kun ochiladi
   const [dateParam] = useQueryParam<string>('date', '');
-  const [boxPeriod, setBoxPeriod] = useState<Period>(() => (/^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? { from: dateParam, to: dateParam } : { from: today(), to: today() }));
+  // bemor kartasidan «Orqaga» qaytilganda — o'sha davr va ochilgan shifokor (?dan=&gacha=&doc=), keyin manzildan olib tashlanadi
+  const [ret] = useState(() => { const q = new URLSearchParams(location.search); const f = q.get('dan') ?? '', t = q.get('gacha') ?? '';
+    return ISO.test(f) && ISO.test(t) ? { from: f, to: t, doc: q.get('doc'), card: q.get('card') as CardKey | null, box: q.get('box') } : null; });
+  useEffect(() => { if (ret) navigate('/cashbox', true); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [boxPeriod, setBoxPeriod] = useState<Period>(() => ret ? { from: ret.from, to: ret.to } : (/^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? { from: dateParam, to: dateParam } : { from: today(), to: today() }));
   useEffect(() => { if (/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) { setBoxPeriod({ from: dateParam, to: dateParam }); setSub('boxes'); } }, [dateParam]); // eslint-disable-line react-hooks/exhaustive-deps
   const [op, setOp] = useState<MoneyMove['kind'] | null>(null);
   const [gear, setGear] = useState(false);
@@ -153,7 +165,7 @@ export function Cashbox() {
         </div>
       </div>
       {sub === 'ops' && <PeriodPicker value={period} onChange={setPeriod} />}
-      {sub === 'boxes' && <Boxes period={boxPeriod} />}
+      {sub === 'boxes' && <Boxes period={boxPeriod} init={ret} />}
       {sub === 'ops' && <Operations period={period} />}
       {sub === 'parties' && <Parties />}
       {sub === 'report' && <Closings />}
@@ -173,7 +185,7 @@ const METHOD_COLOR: Record<string, string> = { cash: 'text-ok', terminal: 'text-
 
 interface Details {
   work: { patient_id: string; who: string; doc: string | null; work: number; paid: number }[];
-  income: { id: string; at: string; kind: string; amount: number; who: string | null; box: string; by_name: string | null; doctor_id: string | null; doc: string | null }[];
+  income: { id: string; at: string; kind: string; amount: number; patient_id: string | null; who: string | null; box: string; by_name: string | null; doctor_id: string | null; doc: string | null }[];
   expense: { id: string; at: string; amount: number; box: string; by_name: string | null; who: string }[];
   shares: Share[];
   share_percent: number;
@@ -183,16 +195,24 @@ interface Share { id: string; share: number; base: 'price' | 'default' | 'mixed'
 type IncomeRow = Details['income'][number] & { share: number; base: Share['base'] | null; works: string | null };
 type CardKey = 'ish' | 'pul' | 'xar' | 'foyda';
 
-function Boxes({ period }: { period: Period }) {
+function Boxes({ period, init }: { period: Period; init: { doc: string | null; card: CardKey | null; box: string | null } | null }) {
   const { branch } = useOrg();
   const { from, to } = period;
   const lbl = periodLabel(period);
   const oneDay = from === to;
   const s = useQuery({ queryKey: ['cash', 'summary', branch.id, from, to], queryFn: () => http.get<Summary>(`/api/cash/summary?branch_id=${branch.id}&from=${from}&to=${to}`) });
   const det = useQuery({ queryKey: ['cash', 'details', branch.id, from, to], queryFn: () => http.get<Details>(`/api/cash/details?branch_id=${branch.id}&from=${from}&to=${to}`) });
-  const [open, setOpen] = useState<CardKey | null>(null);
-  const [boxOpen, setBoxOpen] = useState<string | null>(null);
-  const [doc, setDoc] = useState<string | null>(null);
+  const [open, setOpen] = useState<CardKey | null>(init?.card ?? null);
+  const [boxOpen, setBoxOpen] = useState<string | null>(init?.box ?? null);
+  const [doc, setDoc] = useState<string | null>(init?.doc ?? null);
+  // Bemor kartasiga o'tishdan oldin: brauzerdagi shu sahifa manzilida davr va ochilgan joylar qoladi.
+  const keep = () => {
+    const q = new URLSearchParams({ dan: from, gacha: to });
+    if (doc) q.set('doc', doc);
+    if (open) q.set('card', open);
+    if (boxOpen) q.set('box', boxOpen);
+    history.replaceState(null, '', `/cashbox?${q}`);
+  };
   // Kassaga tushgan to'lovlar (qaytarishlar ham, minus bilan) va har biridan shifokorga.
   const incomeRows = useMemo<IncomeRow[]>(() => {
     const sm = new Map((det.data?.shares ?? []).map((x) => [x.id, x]));
@@ -282,11 +302,11 @@ function Boxes({ period }: { period: Period }) {
                 </tr></thead>
                 <tbody>
                   {open === 'ish' && x.work.map((w) => { const debt = Math.max(0, w.work - w.paid); return (
-                    <tr key={w.patient_id} className="border-t border-line"><td className="px-3 py-2 font-medium">{w.who}</td><td className="px-3 py-2 whitespace-nowrap text-[#3d4858]">{w.doc ?? '—'}</td>
+                    <tr key={w.patient_id} className="border-t border-line"><td className="px-3 py-2 font-medium"><PatientName id={w.patient_id} name={w.who} onOpen={keep} /></td><td className="px-3 py-2 whitespace-nowrap text-[#3d4858]">{w.doc ?? '—'}</td>
                       <td className={cx(NUM, 'font-semibold')}>{som(w.work)}</td><td className={cx(NUM, 'text-ok')}>{som(w.paid)}</td>
                       <td className={cx(NUM, debt ? 'font-semibold text-warn' : 'text-sub')}>{debt ? som(debt) : '—'}</td></tr>); })}
                   {open === 'pul' && (x.income).map((m) => (
-                    <tr key={m.id} className="border-t border-line"><td className="px-3 py-2 whitespace-nowrap text-sub">{oneDay ? hm(m.at) : dmyhm(m.at)}</td><td className="px-3 py-2 font-medium">{m.who ?? '—'}</td>
+                    <tr key={m.id} className="border-t border-line"><td className="px-3 py-2 whitespace-nowrap text-sub">{oneDay ? hm(m.at) : dmyhm(m.at)}</td><td className="px-3 py-2 font-medium"><PatientName id={m.patient_id} name={m.who ?? '—'} onOpen={keep} /></td>
                       <td className="px-3 py-2 whitespace-nowrap text-[#3d4858]">{m.doc ?? '—'}</td><td className="px-3 py-2 text-[#3d4858]">{m.box}</td><td className="px-3 py-2 text-sub">{m.by_name ?? '—'}</td>
                       <td className={cx(NUM, 'font-semibold', m.kind === 'refund' ? 'text-[#b91c1c]' : 'text-ok')}>{m.kind === 'refund' ? '−' : ''}{som(m.amount)}</td></tr>))}
                   {open === 'xar' && x.expense.map((m) => (
@@ -325,7 +345,7 @@ function Boxes({ period }: { period: Period }) {
         })}
       </div>
       {boxOpen && d.cashboxes.some((b) => b.cashbox_id === boxOpen) && (
-        <BoxDetail box={d.cashboxes.find((b) => b.cashbox_id === boxOpen)!} from={from} to={to} lbl={lbl} oneDay={oneDay} onClose={() => setBoxOpen(null)} />
+        <BoxDetail box={d.cashboxes.find((b) => b.cashbox_id === boxOpen)!} from={from} to={to} lbl={lbl} oneDay={oneDay} onOpen={keep} onClose={() => setBoxOpen(null)} />
       )}
       <Distribution from={from} to={to} label={lbl} />
       <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-[0_1px_2px_rgba(7,18,30,.04),0_2px_8px_rgba(7,18,30,.04)]">
@@ -355,7 +375,7 @@ function Boxes({ period }: { period: Period }) {
                   <table className="w-full overflow-hidden rounded-[10px] border border-line bg-white text-sm">
                     <thead className="bg-muted/70"><tr className="text-left text-xs text-sub uppercase"><th className={TH_}>Vaqt</th><th className={TH_}>Bemor</th><th className={TH_}>To‘lov</th><th className={cx(TH_, 'text-right')}>To‘langan</th><th className={TH_}>Ish (ulush)</th><th className={cx(TH_, 'text-right')}>Shifokorga</th></tr></thead>
                     <tbody>{g.rows.map((r) => (
-                      <tr key={r.id} className="border-t border-line"><td className="px-3 py-2 whitespace-nowrap text-sub">{oneDay ? hm(r.at) : dmyhm(r.at)}</td><td className="px-3 py-2 font-medium">{r.who ?? '—'}</td><td className="px-3 py-2 text-[#3d4858]">{r.box}</td>
+                      <tr key={r.id} className="border-t border-line"><td className="px-3 py-2 whitespace-nowrap text-sub">{oneDay ? hm(r.at) : dmyhm(r.at)}</td><td className="px-3 py-2 font-medium"><PatientName id={r.patient_id} name={r.who ?? '—'} onOpen={keep} /></td><td className="px-3 py-2 text-[#3d4858]">{r.box}</td>
                         <td className={cx(NUM, 'font-semibold', r.kind === 'refund' ? 'text-bad' : 'text-ok')}>{som(signed(r))}</td>
                         <td className={cx('px-3 py-2 text-[13px]', r.base === 'default' ? 'text-sub' : 'text-[#3d4858]')}>{baseText(r)}</td>
                         <td className={cx(NUM, 'font-semibold', r.share < 0 ? 'text-bad' : 'text-[#5b21b6]')}>{som(r.share)}</td></tr>
@@ -372,7 +392,7 @@ function Boxes({ period }: { period: Period }) {
 }
 
 /** Kassa kartasi bosilganda: shu kassaning tanlangan davrdagi barcha harakatlari. */
-function BoxDetail({ box, from, to, lbl, oneDay, onClose }: { box: Summary['cashboxes'][number]; from: string; to: string; lbl: string; oneDay: boolean; onClose: () => void }) {
+function BoxDetail({ box, from, to, lbl, oneDay, onOpen, onClose }: { box: Summary['cashboxes'][number]; from: string; to: string; lbl: string; oneDay: boolean; onOpen: () => void; onClose: () => void }) {
   const { memberName } = useOrg();
   const range = { 'moved_at.gte': new Date(`${from}T00:00:00`).toISOString(), 'moved_at.lt': addDays(new Date(`${to}T00:00:00`), 1).toISOString() };
   const own = useList<MoneyMove>('money_moves', { cashbox_id: box.cashbox_id, ...range }, { limit: 2000 });
@@ -416,7 +436,7 @@ function BoxDetail({ box, from, to, lbl, oneDay, onClose }: { box: Summary['cash
               <tr key={m.id} className="border-t border-line">
                 <td className="px-3 py-2 whitespace-nowrap text-sub">{oneDay ? hm(m.moved_at) : dmyhm(m.moved_at)}</td>
                 <td className="px-3 py-2">{KIND[m.kind] ?? m.kind}</td>
-                <td className="px-3 py-2 font-medium">{who(m) || '—'}</td>
+                <td className="px-3 py-2 font-medium"><PatientName id={m.patient_id} name={who(m) || '—'} onOpen={onOpen} /></td>
                 <td className="max-w-[220px] truncate px-3 py-2 text-sub">{m.note}</td>
                 <td className="px-3 py-2 text-sub">{memberName(m.created_by)}</td>
                 <td className={cx(NUM, 'font-semibold', sign(m) > 0 ? 'text-ok' : 'text-bad')}>{sign(m) > 0 ? '+' : '−'}{money(m.amount)}</td>

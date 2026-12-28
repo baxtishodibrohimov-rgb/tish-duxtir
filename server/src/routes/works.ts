@@ -206,7 +206,7 @@ export async function workRoutes(app: FastifyInstance) {
                    from acts a join patients pt on pt.id = a.patient_id
                   where a.org_id = $1 and a.branch_id = $2 and a.status = 'closed' and a.act_date between $3 and $4
                   group by pt.id order by work desc`, p),
-        many(c, `select m.id, m.moved_at at, m.kind, m.amount, pt.full_name who, cb.name box, ${MEM('m.created_by')} by_name,
+        many(c, `select m.id, m.moved_at at, m.kind, m.amount, m.patient_id, pt.full_name who, cb.name box, ${MEM('m.created_by')} by_name,
                         coalesce(m.doctor_id, a.doctor_id) doctor_id, ${MEM('coalesce(m.doctor_id, a.doctor_id)')} doc
                    from money_moves m join cashboxes cb on cb.id = m.cashbox_id
                    left join patients pt on pt.id = m.patient_id left join acts a on a.id = m.act_id

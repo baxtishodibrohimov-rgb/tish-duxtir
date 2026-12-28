@@ -92,7 +92,7 @@ export function PatientCard({ id }: { id: string }) {
           <AlertTriangle size={16} className="mt-0.5 flex-none" /> {p.important_info}
         </div>
       )}
-      <Link to="/patients" className="inline-flex items-center gap-1.5 self-start text-sm !text-sub no-underline print:hidden"><ArrowLeft size={15} /> Orqaga</Link>
+      <Link to={search.get('back') === 'cashbox' ? '/cashbox' : '/patients'} onClick={(e) => { if (search.get('back') === 'cashbox' && history.length > 1) { e.preventDefault(); history.back(); } }} className="inline-flex items-center gap-1.5 self-start text-sm !text-sub no-underline print:hidden"><ArrowLeft size={15} /> Orqaga</Link>
       {tab === 'info' && <NewPatient patient={p} onDone={() => setTab('visits')} />}
       {tab === 'tasks' && <TasksTab p={p} />}
       {tab === 'visits' && <VisitsTab p={p} openNew={book} />}
