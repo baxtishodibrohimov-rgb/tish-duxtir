@@ -96,7 +96,7 @@ Har o'zgarish jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude 
 
   reg('bemor_chaqirish_sanasi', {
     title: 'Bemorning keyingi chaqirish sanasini o‘zgartirish',
-    description: `Bitta bemorning keyingi chaqirish (kelish) sanasini qo'yadi, o'zgartiradi yoki olib tashlaydi. Bu qabul (vizit) yaratmaydi — bemor shu sanada chaqiriladiganlar ro'yxatiga tushadi.
+    description: `Bitta bemorning keyingi chaqirish (kelish) sanasini qo'yadi, o'zgartiradi yoki olib tashlaydi. Bu qabul (vizit) yaratmaydi (buning uchun qabul_yozish) — bemor shu sanada chaqiriladiganlar ro'yxatiga tushadi.
 Sana qo'yilsa, bemor eslatish statusi bo'yicha emas, shu sana bo'yicha chaqiriladi.
 Faqat foydalanuvchi aniq so'raganda chaqiring. Bemorni bemor_qidirish bilan toping; bir nechta o'xshash bemor chiqsa — qaysi biri ekanini so'rang. Hozirgi sana — bemor_kartasi → chaqirish_sanasi.
 Har o'zgarish jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
@@ -104,6 +104,23 @@ Har o'zgarish jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude 
     annotations: WR,
   }, wrap(async (a: { bemor_id: string; sana: string | null; kim?: string }) =>
     post('patient-recall', { patient_id: a.bemor_id, date: a.sana, who: a.kim?.trim() || 'Claude' })));
+
+  reg('qabul_yozish', {
+    title: 'Bemorni qabulga yozish',
+    description: `Jadvalga bitta yangi qabul (vizit) yozadi: bemor, shifokor, sana-vaqt. Mavjud qabullarni ko'chirmaydi va o'zgartirmaydi.
+Rad etadi: shifokor, kreslo yoki bemorning o'zi shu vaqtda band bo'lsa, vaqt yopilgan, filial ish vaqtidan tashqari yoki o'tib ketgan bo'lsa. Bo'sh vaqtni oldin qabullar tooli bilan ko'ring.
+Faqat foydalanuvchi aniq so'raganda chaqiring; bemor, shifokor, kun va soat aniq bo'lmasa — so'rang, o'zingizdan tanlamang. Rad etilsa — boshqa vaqtga o'zingizcha yozmang, foydalanuvchiga ayting.
+Bemor — bemor_qidirish (o'xshash bemorlar chiqsa so'rang), shifokor, kreslo va filial id'si — klinika_royxatlari. Bemorga xabar yuborilmaydi.
+Jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
+    inputSchema: { bemor_id: z.string().uuid().describe('patients.id'), shifokor_id: z.string().uuid().describe('klinika_royxatlari → xodimlar.id'),
+      vaqt: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/).describe('Boshlanishi, Toshkent vaqti: YYYY-MM-DDTHH:MM'),
+      davomiyligi: z.number().int().min(10).max(480).optional().describe('Daqiqa, standart 60'),
+      kreslo_id: z.string().uuid().optional().describe('Aytilmasa — shifokorning odatdagi yoki birinchi bo‘sh kreslosi'),
+      filial_id: z.string().uuid().optional().describe('Shifokor bir nechta filialda ishlasa kerak bo‘ladi'),
+      izoh: z.string().max(1000).optional().describe('Qabul izohi, masalan shikoyati'), kim: KIM },
+    annotations: WR,
+  }, wrap(async (a: { bemor_id: string; shifokor_id: string; vaqt: string; davomiyligi?: number; kreslo_id?: string; filial_id?: string; izoh?: string; kim?: string }) =>
+    post('patient-visit', { patient_id: a.bemor_id, doctor_id: a.shifokor_id, at: a.vaqt, minutes: a.davomiyligi, room_id: a.kreslo_id, branch_id: a.filial_id, comment: a.izoh, who: a.kim?.trim() || 'Claude' })));
 
   reg('bemor_tarixiga_yozish', {
     title: 'Bemor tarixiga yozuv qo‘shish',

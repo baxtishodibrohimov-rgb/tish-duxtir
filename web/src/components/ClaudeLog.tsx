@@ -6,14 +6,14 @@ import { dmyhm } from '@/lib/format';
 import { Link } from '@/lib/router';
 import { Button, Modal } from '@/components/ui';
 
-const KIND = { status: 'Status', history: 'Davolash tarixi', recall: 'Chaqirish sanasi' };
+const KIND = { status: 'Status', history: 'Davolash tarixi', recall: 'Chaqirish sanasi', visit: 'Qabul' };
 interface Row { id: string; patient_id: string; full_name: string; kind: keyof typeof KIND; summary: string; who: string; created_at: string; reverted_at: string | null; gone: boolean }
 
-/** Claude bemor kartalariga yozganlari (status, davolash tarixi, chaqirish sanasi) va ularni bekor qilish. Yozuv bo'lmasa — ko'rinmaydi. */
+/** Claude bemor kartalariga yozganlari (status, davolash tarixi, chaqirish sanasi, qabul) va ularni bekor qilish. Yozuv bo'lmasa — ko'rinmaydi. */
 export function ClaudeLog() {
   const [open, setOpen] = useState(false);
   const q = useQuery({ queryKey: ['patients', 'claude-log'], queryFn: () => http.get<Row[]>('/api/mcp-patient-log') });
-  const back = useAction((id: string) => http.post(`/api/mcp-patient-log/${id}/revert`), { invalidate: ['patients', 'patient-history'], success: 'Bekor qilindi' });
+  const back = useAction((id: string) => http.post(`/api/mcp-patient-log/${id}/revert`), { invalidate: ['patients', 'patient-history', 'visits'], success: 'Bekor qilindi' });
   const list = q.data ?? [];
   if (!list.length) return null;
   return (
