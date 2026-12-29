@@ -1,13 +1,13 @@
-// «Olish kerak» ro'yxati: filialdagi har bir xodim yozadi va «olindi» deb belgilaydi; o'chirish — yozgan odam yoki omborga mas'ul.
+// «Olish kerak» (buy) va «Ishlar» (task) ro'yxati: filialdagi har bir xodim yozadi va «olindi» / «qilindi» deb belgilaydi; o'chirish — yozgan odam yoki omborga mas'ul.
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { pool, one, many } from '../db.js';
 import { requireMember } from '../auth.js';
 import { can, type MemberCtx } from '../perms.js';
-import { forbidden, notFound } from '../errors.js';
+import { bad, forbidden, notFound } from '../errors.js';
 
 const Id = z.string().uuid();
-const COLS = 'id, branch_id, name, qty, created_by, created_at, bought_at, bought_by';
+const COLS = 'id, branch_id, kind, assigned_to, name, qty, created_by, created_at, bought_at, bought_by';
 
 export async function shoppingRoutes(app: FastifyInstance) {
   const inBranch = (m: MemberCtx, id: string) => { if (!m.branch_ids.includes(id)) throw forbidden(); };
@@ -29,10 +29,13 @@ export async function shoppingRoutes(app: FastifyInstance) {
 
   app.post('/api/shopping', async (req) => {
     const m = requireMember(req);
-    const b = z.object({ branch_id: Id, name: z.string().trim().min(1, 'Nima kerakligini yozing').max(200), qty: z.string().trim().max(50).nullish() }).parse(req.body);
+    const b = z.object({ branch_id: Id, kind: z.enum(['buy', 'task']).default('buy'), assigned_to: Id.nullish(), name: z.string().trim().min(1, 'Nima kerakligini yozing').max(500), qty: z.string().trim().max(50).nullish() }).parse(req.body);
     inBranch(m, b.branch_id);
-    return one(pool, `insert into shopping_items (org_id, branch_id, name, qty, created_by) values ($1, $2, $3, $4, $5) returning ${COLS}`,
-      [m.org_id, b.branch_id, b.name, b.qty || null, m.user_id]);
+    const to = b.kind === 'task' ? b.assigned_to ?? null : null;
+    if (to && !(await one(pool, `select 1 from members m where m.org_id = $1 and m.user_id = $2 and m.is_active and (m.role = 'owner' or m.all_branches
+                                   or exists (select 1 from member_branches mb where mb.member_id = m.id and mb.branch_id = $3))`, [m.org_id, to, b.branch_id]))) throw bad('Bu xodim shu filialda ishlamaydi');
+    return one(pool, `insert into shopping_items (org_id, branch_id, name, qty, created_by, kind, assigned_to) values ($1, $2, $3, $4, $5, $6, $7) returning ${COLS}`,
+      [m.org_id, b.branch_id, b.name, b.kind === 'buy' ? b.qty || null : null, m.user_id, b.kind, to]);
   });
 
   app.patch<{ Params: { id: string } }>('/api/shopping/:id', async (req) => {

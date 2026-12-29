@@ -452,7 +452,7 @@ const GUIDE = `Asosiy jadvallar va bog'lanishlar (hamma jadvalda org_id bor — 
 - money_moves — pul harakatlari: kind = income (kirim/bemor to'lovi, patient_id bilan), refund (bemorga qaytarish), expense (xarajat, category_id → expense_categories), transfer (kassadan kassaga). amount > 0, moved_at, cashbox_id → cashboxes (method: cash/terminal/click/bank), doctor_id, act_id.
 - Ko'rinishlar: patient_balances (billed, paid — qarz = billed − paid), act_paid (har yopilgan aktning total va paid), cashbox_balances, lab_order_earned, supplier_debts, low_stock.
 - lab_orders — laboratoriya buyurtmalari (technician_id → counterparties, status, due_date, tech_amount); lab_order_events — holat tarixi.
-- shopping_items — «Olish kerak» ro'yxati (branch_id, name, qty matn, created_by, bought_at null — hali olinmagan).
+- shopping_items — «Olish kerak» (kind='buy') va xodimlar bir-biriga yozgan ishlar (kind='task', assigned_to — kimga): branch_id, name, qty matn, created_by, bought_at null — hali olinmagan/qilinmagan.
 - treatment_plans (stages jsonb), treatment_records + record_comments — davolash tarixi.
 - products, stock_balances, warehouses, stock_docs — ombor. counterparties — texniklar, yetkazib beruvchilar.
 - members — xodimlar (user_id, full_name, role), branches, rooms, cashboxes.`;
