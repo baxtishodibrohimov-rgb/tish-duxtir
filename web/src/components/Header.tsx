@@ -8,6 +8,7 @@ import { daysLeftText, type LabAlert } from '@/lib/lab';
 import { useAction, useList } from '@/lib/hooks';
 import { addDays, hm, initials, isoDate, dmy } from '@/lib/format';
 import { cx } from './ui';
+import { Shopping } from './Shopping';
 import { useCapture } from '@/lib/capture';
 import type { Perm, Reminder, WaitItem } from '@/lib/types';
 
@@ -37,7 +38,7 @@ function useOutside(open: boolean, close: () => void) {
   return ref;
 }
 
-const POP = 'absolute top-9 right-0 z-[60] flex w-[380px] max-w-[calc(100vw-24px)] flex-col gap-2 rounded-xl border border-line bg-white p-3 shadow-pop';
+const POP = 'fixed inset-x-3 top-12 z-[60] flex max-h-[calc(100dvh-130px)] flex-col overflow-y-auto sm:absolute sm:inset-x-auto sm:top-9 sm:right-0 sm:max-h-none sm:w-[380px] sm:overflow-visible gap-2 rounded-xl border border-line bg-white p-3 shadow-pop';
 const MINI = 'h-8 min-w-0 rounded-lg border border-line bg-white px-2 text-[13px]';
 const Count = ({ n, tone }: { n: number; tone: string }) => n > 0
   ? <span className={cx('absolute top-px right-0 h-3.5 min-w-3.5 rounded-full px-[3px] text-center text-[9px] leading-[14px] font-bold text-white', tone)}>{n}</span> : null;
@@ -56,7 +57,7 @@ export function Header() {
   const login = loginOf(user);
   const [menu, setMenu] = useState(false);
   const [brMenu, setBrMenu] = useState(false);
-  const [quick, setQuick] = useState<'queue' | 'reminders' | null>(null);
+  const [quick, setQuick] = useState<'queue' | 'reminders' | 'shopping' | null>(null);
   const menuRef = useOutside(menu, () => setMenu(false));
   const brRef = useOutside(brMenu, () => setBrMenu(false));
   const quickRef = useOutside(quick !== null, () => setQuick(null));
@@ -155,6 +156,7 @@ export function Header() {
             </Link>
           )}
           {branch && can('schedule.view') && <Queue open={quick === 'queue'} onToggle={() => setQuick(quick === 'queue' ? null : 'queue')} onClose={() => setQuick(null)} />}
+          {branch && <Shopping open={quick === 'shopping'} onToggle={() => setQuick(quick === 'shopping' ? null : 'shopping')} pop={POP} count={Count} />}
           {branch && can('patients.view') && <InboxCloud />}
           {branch && can('patients.view') && <Reminders open={quick === 'reminders'} onToggle={() => setQuick(quick === 'reminders' ? null : 'reminders')} />}
         </div>
