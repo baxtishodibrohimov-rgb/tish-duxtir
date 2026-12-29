@@ -1,5 +1,6 @@
-// Claude (MCP) uchun bemor kartasiga yozish: status qo'shish/olib tashlash, davolash tarixiga yozuv qo'shish, keyingi chaqirish sanasi, jadvalga qabul yozish.
-//   * Bir chaqiruv — bitta bemor. Boshqa maydonlar, mavjud qabullar, akt va pulga tegmaydi.
+// Claude (MCP) uchun bemor kartasiga yozish: status qo'shish/olib tashlash, davolash tarixiga yozuv qo'shish, keyingi chaqirish sanasi, jadvalga qabul yozish,
+// kartadagi ma'lumotlarni tahrirlash va yangi karta ochish.
+//   * Bir chaqiruv — bitta bemor. Mavjud qabullar, akt va pulga (chegirma va to'lovchi ham) tegmaydi.
 //   * Har biri mcp_patient_log ga yoziladi va dasturda bekor qilinadi (Bemorlar → «Claude yozuvlari»).
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
@@ -17,6 +18,34 @@ const patient = async (c: any, id: string, org: string) => {
   if (!p) throw notFound('Bemor topilmadi');
   return p;
 };
+
+// Claude tahrirlashi mumkin bo'lgan maydonlar. Chegirma, to'lovchi, kurator va karta raqami ataylab yo'q.
+const LABEL = { last_name: 'Familiya', first_name: 'Ism', middle_name: 'Otasining ismi', phone: 'Telefon', phone2: 'Telefon 2', birth_date: 'Tug‘ilgan sana', gender: 'Jinsi',
+  address: 'Manzil', email: 'Email', important_info: 'Muhim ma’lumot', notes: 'Izoh', home_branch_id: 'Asosiy filial' } as const;
+type Field = keyof typeof LABEL;
+const FIELDS = Object.keys(LABEL) as Field[];
+const PCOLS = FIELDS.map((f) => (f === 'birth_date' ? 'birth_date::text birth_date' : f)).join(', ');
+// Bazada telefon 998XXXXXXXXX ko'rinishida.
+const Phone = z.string().max(40).transform((s, ctx) => {
+  const d = s.replace(/\D/g, '');
+  if (!d) return null;
+  if (d.length === 9) return '998' + d;
+  if (d.length === 12 && d.startsWith('998')) return d;
+  ctx.addIssue({ code: 'custom', message: 'Telefon raqami noto‘g‘ri (+998 va 9 ta raqam)' });
+  return z.NEVER;
+});
+const text = (n: number) => z.string().trim().max(n).transform((s) => s || null);
+const Name = z.string().trim().min(1, 'Ism va familiya bo‘sh bo‘lmasin').max(80);
+const Card = z.object({
+  last_name: Name, first_name: Name, middle_name: z.string().trim().max(80), phone: Phone.nullable(), phone2: Phone.nullable(),
+  birth_date: z.string().date('Tug‘ilgan sana YYYY-MM-DD ko‘rinishida bo‘lsin').refine((s) => s >= '1900-01-01' && s <= new Date().toISOString().slice(0, 10), 'Tug‘ilgan sana noto‘g‘ri').nullable(),
+  gender: z.enum(['male', 'female']).nullable(), address: text(300).nullable(), email: text(200).nullable(), important_info: text(1000).nullable(), notes: text(3000).nullable(),
+  home_branch_id: z.string().uuid(),
+}).partial().strict();
+const branchName = async (c: any, id: string | null, org: string) => (id ? (await one<any>(c, 'select name from branches where id = $1 and org_id = $2', [id, org]))?.name ?? null : null);
+const phoneOwner = (c: any, org: string, phone: string | null | undefined, not: string | null) => (phone
+  ? one<any>(c, `select id, full_name, card_number from patients where org_id = $1 and deleted_at is null and (phone = $2 or phone2 = $2) and ($3::uuid is null or id <> $3) limit 1`, [org, phone, not]) : null);
+const nameKey = (s: string) => s.toLowerCase().replace(/[ʻʼ‘’`'´]/g, "'").split(/\s+/).filter(Boolean).sort().join(' ');
 
 export async function mcpPatientRoutes(app: FastifyInstance) {
   app.post('/api/mcp/patient-status', limit, async (req) => {
@@ -76,6 +105,57 @@ export async function mcpPatientRoutes(app: FastifyInstance) {
       await c.query(`insert into mcp_patient_log (org_id, patient_id, kind, summary, old_recall_on, new_recall_on, old_recall_set_at, who)
                      values ($1, $2, 'recall', $3, $4, $5, $6, $7)`, [b.org_id, p.id, summary, p.recall_on, b.date, p.recall_set_at, b.who]);
       return { ok: true, bemor: p.full_name, ozgardi: true, avvalgi: p.recall_on, chaqirish_sanasi: b.date };
+    });
+  });
+
+  app.post('/api/mcp/patient-edit', limit, async (req) => {
+    requireMcp(req);
+    const b = z.object({ ...Base, fields: Card }).parse(req.body);
+    return tx(null, async (c) => {
+      const p = await patient(c, b.patient_id, b.org_id);
+      const cur = await one<any>(c, `select ${PCOLS} from patients where id = $1`, [p.id]);
+      const ch = FIELDS.filter((f) => b.fields[f] !== undefined && (b.fields[f] || null) !== (cur[f] || null));
+      if (!ch.length) return { ok: true, bemor: p.full_name, ozgardi: false };
+      if (ch.includes('home_branch_id') && !(await one(c, 'select 1 from branches where id = $1 and org_id = $2 and not archived', [b.fields.home_branch_id, b.org_id]))) throw notFound('Filial topilmadi');
+      const twin = ch.includes('phone') ? await phoneOwner(c, b.org_id, b.fields.phone, p.id) : null;
+      const oldV: Record<string, unknown> = {}, newV: Record<string, unknown> = {}, words: string[] = [];
+      for (const f of ch) {
+        oldV[f] = cur[f]; newV[f] = b.fields[f];
+        const show = async (v: any) => (f === 'home_branch_id' ? await branchName(c, v, b.org_id) : f === 'gender' ? { male: 'erkak', female: 'ayol' }[v as string] : v) || '—';
+        words.push(`${LABEL[f]}: ${await show(cur[f])} → ${await show(b.fields[f])}`);
+      }
+      await c.query(`update patients set ${ch.map((f, i) => `${f} = $${i + 2}`).join(', ')} where id = $1`, [p.id, ...ch.map((f) => newV[f])]);
+      const now = await one<any>(c, 'select full_name from patients where id = $1', [p.id]);
+      await c.query(`insert into mcp_patient_log (org_id, patient_id, kind, summary, old_vals, new_vals, who) values ($1, $2, 'edit', $3, $4, $5, $6)`,
+        [b.org_id, p.id, words.join('\n'), JSON.stringify(oldV), JSON.stringify(newV), b.who]);
+      return { ok: true, bemor: now.full_name, ozgardi: true, ozgarishlar: words, ...(twin ? { ogohlantirish: `Bu telefon ${twin.full_name} (№${twin.card_number}) kartasida ham bor` } : {}) };
+    });
+  });
+
+  // Yangi karta. O'xshash bemor bo'lsa — rad etiladi (force bilan ochiladi: oila a'zolari telefoni bir xil bo'lishi mumkin).
+  app.post('/api/mcp/patient-create', limit, async (req) => {
+    requireMcp(req);
+    const b = z.object({ org_id: Base.org_id, who: Base.who, force: z.boolean().default(false), fields: Card.required({ last_name: true, first_name: true, home_branch_id: true }) }).parse(req.body);
+    return tx(null, async (c) => {
+      await c.query(`select pg_advisory_xact_lock(hashtext('mcp-patient' || $1))`, [b.org_id]);
+      const br = await one<any>(c, 'select name from branches where id = $1 and org_id = $2 and not archived', [b.fields.home_branch_id, b.org_id]);
+      if (!br) throw notFound('Filial topilmadi');
+      const f = FIELDS.filter((k) => b.fields[k] !== undefined && b.fields[k] !== null);
+      const vals = Object.fromEntries(f.map((k) => [k, b.fields[k]]));
+      // So'rov takrorlansa (tarmoq uzilishi) — o'sha karta qaytadi.
+      const again = await one<any>(c, `select p.id, p.full_name, p.card_number from mcp_patient_log l join patients p on p.id = l.patient_id
+                                        where l.org_id = $1 and l.kind = 'create' and l.reverted_at is null and p.deleted_at is null and l.new_vals = $2::jsonb and l.created_at > now() - interval '10 minutes'`, [b.org_id, JSON.stringify(vals)]);
+      if (again) return { ok: true, bemor_id: again.id, bemor: again.full_name, karta: again.card_number, takror: true };
+      if (!b.force) {
+        const key = nameKey(`${b.fields.last_name} ${b.fields.first_name}`);
+        const twin = await phoneOwner(c, b.org_id, b.fields.phone, null)
+          ?? (await many<any>(c, 'select full_name, last_name, first_name, card_number from patients where org_id = $1 and deleted_at is null', [b.org_id])).find((x) => nameKey(`${x.last_name} ${x.first_name}`) === key);
+        if (twin) throw bad(`O‘xshash bemor bor: ${twin.full_name} (№${twin.card_number}). Foydalanuvchi bu boshqa odam desa — baribir: true bilan chaqiring`);
+      }
+      const p = await one<any>(c, `insert into patients (org_id, ${f.join(', ')}) values ($1, ${f.map((_, i) => `$${i + 2}`).join(', ')}) returning id, full_name, card_number`, [b.org_id, ...f.map((k) => vals[k])]);
+      await c.query(`insert into mcp_patient_log (org_id, patient_id, kind, summary, new_vals, who) values ($1, $2, 'create', $3, $4, $5)`,
+        [b.org_id, p.id, `Karta №${p.card_number}, ${br.name}${b.fields.phone ? `, +${b.fields.phone}` : ''}`, JSON.stringify(vals), b.who]);
+      return { ok: true, bemor_id: p.id, bemor: p.full_name, karta: p.card_number, filial: br.name };
     });
   });
 
@@ -148,9 +228,9 @@ export async function mcpPatientRoutes(app: FastifyInstance) {
     const m = requireMember(req);
     if (!can(m, 'patients.edit')) throw forbidden();
     return many(pool, `select l.id, l.patient_id, p.full_name, l.kind, l.summary, l.who, l.created_at, l.reverted_at,
-                              l.reverted_at is null and (l.kind = 'history' and l.record_id is null or l.kind = 'visit' and l.visit_id is null) as gone
+                              l.reverted_at is null and (l.kind = 'history' and l.record_id is null or l.kind = 'visit' and l.visit_id is null or p.deleted_at is not null) as gone
                          from mcp_patient_log l join patients p on p.id = l.patient_id
-                        where l.org_id = $1 and p.deleted_at is null order by l.created_at desc limit 200`, [m.org_id]);
+                        where l.org_id = $1 and (p.deleted_at is null or l.kind = 'create') order by l.created_at desc limit 200`, [m.org_id]);
   });
 
   app.post<{ Params: { id: string } }>('/api/mcp-patient-log/:id/revert', async (req) => {
@@ -181,6 +261,21 @@ export async function mcpPatientRoutes(app: FastifyInstance) {
         if (!can(m, 'schedule.edit', v.branch_id)) throw forbidden();
         if (v.used || !v.same) throw bad('Bu qabulni xodim o‘zgartirgan — kerak bo‘lsa, jadvalda qo‘lda bekor qiling');
         await c.query('delete from visits where id = $1', [l.visit_id]);
+      } else if (l.kind === 'edit') {
+        await patient(c, l.patient_id, m.org_id);
+        const cur = await one<any>(c, `select ${PCOLS} from patients where id = $1`, [l.patient_id]);
+        const ch = FIELDS.filter((f) => f in l.new_vals);
+        const moved = ch.filter((f) => (cur[f] || null) !== (l.new_vals[f] || null));
+        if (moved.length) throw bad(`${moved.map((f) => LABEL[f]).join(', ')} shundan keyin yana o‘zgargan — bemor kartasida qo‘lda to‘g‘rilang`);
+        await c.query(`update patients set ${ch.map((f, i) => `${f} = $${i + 2}`).join(', ')} where id = $1`, [l.patient_id, ...ch.map((f) => l.old_vals[f])]);
+      } else if (l.kind === 'create') {
+        const p = await patient(c, l.patient_id, m.org_id);
+        // Kartaga biror narsa yozilgan bo'lsa — o'chirilmaydi. Karta bazada qoladi (deleted_at), faqat ro'yxatlardan ketadi.
+        const used = await one<any>(c, `select exists (select 1 from visits where patient_id = $1) or exists (select 1 from acts where patient_id = $1) or exists (select 1 from money_moves where patient_id = $1)
+            or exists (select 1 from treatment_plans where patient_id = $1) or exists (select 1 from treatment_records where patient_id = $1) or exists (select 1 from record_files where patient_id = $1)
+            or exists (select 1 from patient_notes where patient_id = $1) or exists (select 1 from reminders where patient_id = $1) or exists (select 1 from lab_orders where patient_id = $1) used`, [p.id]);
+        if (used.used) throw bad('Bu kartaga qabul, to‘lov yoki boshqa yozuv qo‘shilgan — avval ularni bekor qiling');
+        await c.query('update patients set deleted_at = now() where id = $1', [p.id]);
       } else {
         const r = await one<any>(c, `select r.title, r.description, exists (select 1 from record_comments k where k.record_id = r.id)
                                             or exists (select 1 from record_files f where f.record_id = r.id) used

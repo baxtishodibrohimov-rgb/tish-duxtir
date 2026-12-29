@@ -122,6 +122,41 @@ Jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
   }, wrap(async (a: { bemor_id: string; shifokor_id: string; vaqt: string; davomiyligi?: number; kreslo_id?: string; filial_id?: string; izoh?: string; kim?: string }) =>
     post('patient-visit', { patient_id: a.bemor_id, doctor_id: a.shifokor_id, at: a.vaqt, minutes: a.davomiyligi, room_id: a.kreslo_id, branch_id: a.filial_id, comment: a.izoh, who: a.kim?.trim() || 'Claude' })));
 
+  // Bemor kartasi maydonlari: pulga bog'liqlari (chegirma, to'lovchi) ataylab yo'q.
+  const CARD = {
+    familiya: z.string().max(80).optional(), ism: z.string().max(80).optional(), otasining_ismi: z.string().max(80).optional(),
+    telefon: z.string().max(40).optional().describe('+998 90 123 45 67 yoki 9 ta raqam'), telefon2: z.string().max(40).optional(),
+    tugilgan_sana: z.string().optional().describe('YYYY-MM-DD'), jinsi: z.enum(['erkak', 'ayol']).optional(),
+    manzil: z.string().max(300).optional(), email: z.string().max(200).optional(), muhim_malumot: z.string().max(1000).optional().describe('Allergiya, kasalliklar — jadvalda ogohlantirish bo‘lib chiqadi'),
+    izoh: z.string().max(3000).optional(), filial_id: z.string().uuid().optional().describe('Asosiy filial: klinika_royxatlari → filiallar.id'),
+  };
+  const cardFields = (a: any) => {
+    const nul = (v: any) => (v === '' ? null : v);
+    return { last_name: a.familiya, first_name: a.ism, middle_name: a.otasining_ismi, phone: a.telefon, phone2: a.telefon2, birth_date: nul(a.tugilgan_sana), gender: a.jinsi && (a.jinsi === 'erkak' ? 'male' : 'female'),
+      address: a.manzil, email: a.email, important_info: a.muhim_malumot, notes: a.izoh, home_branch_id: a.filial_id };
+  };
+  reg('bemor_kartasini_tahrirlash', {
+    title: 'Bemor kartasini tahrirlash',
+    description: `Bitta bemorning kartasidagi ma'lumotlarni to'g'rilaydi: ism-familiya, telefon, tug'ilgan sana, jinsi, manzil, email, muhim ma'lumot, izoh va asosiy filial. Faqat berilgan maydonlar o'zgaradi; bo'sh matn ("") maydonni tozalaydi (ism, familiya va filialdan tashqari).
+izoh va muhim_malumot butunlay almashadi — qo'shish kerak bo'lsa, avval bemor_kartasi bilan eskisini o'qib, birga yozing.
+Pul, chegirma va to'lovchiga tegmaydi. Filial o'zgarsa, eski qabul, to'lov va davolash tarixi o'z filialida qoladi. Status — bemor_statusini_ozgartirish, chaqirish sanasi — bemor_chaqirish_sanasi.
+Faqat foydalanuvchi aniq so'raganda chaqiring. Bemorni bemor_qidirish bilan toping; bir nechta o'xshash bemor chiqsa — qaysi biri ekanini so'rang.
+Jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
+    inputSchema: { bemor_id: z.string().uuid().describe('patients.id'), ...CARD, kim: KIM },
+    annotations: WR,
+  }, wrap(async (a: any) => post('patient-edit', { patient_id: a.bemor_id, fields: cardFields(a), who: a.kim?.trim() || 'Claude' })));
+
+  reg('yangi_bemor', {
+    title: 'Yangi bemor kartasi ochish',
+    description: `Yangi bemor kartasini ochadi. Familiya, ism va filial shart; karta raqami avtomatik qo'yiladi. Pul, chegirma va to'lovchiga tegmaydi.
+Faqat foydalanuvchi aniq so'raganda chaqiring. Avval bemor_qidirish bilan shu bemor yo'qligini tekshiring. Familiya, ism yoki filial aytilmagan bo'lsa — so'rang; ism eshitilishida shubha bo'lsa, yozilishini tasdiqlating.
+Shu telefon yoki shu ism-familiya bilan bemor bo'lsa rad etadi. Foydalanuvchi bu boshqa odam ekanini tasdiqlasagina baribir: true bering.
+Jurnalga yoziladi, dasturda bekor qilinadi: Bemorlar → «Claude yozuvlari».`,
+    inputSchema: { ...CARD, familiya: z.string().min(1).max(80), ism: z.string().min(1).max(80), filial_id: z.string().uuid().describe('Asosiy filial: klinika_royxatlari → filiallar.id'),
+      baribir: z.boolean().optional().describe('true — o‘xshash bemor bo‘lsa ham ochilsin'), kim: KIM },
+    annotations: { ...WR, idempotentHint: false },
+  }, wrap(async (a: any) => post('patient-create', { fields: cardFields(a), force: a.baribir ?? false, who: a.kim?.trim() || 'Claude' })));
+
   reg('bemor_tarixiga_yozish', {
     title: 'Bemor tarixiga yozuv qo‘shish',
     description: `Bitta bemorning kartasidagi «Davolash tarixi»ga yangi yozuv qo'shadi. Mavjud yozuvlarni o'zgartirmaydi va o'chirmaydi; akt, narx va pulga tegmaydi.

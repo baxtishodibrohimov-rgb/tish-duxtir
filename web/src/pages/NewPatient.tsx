@@ -31,7 +31,7 @@ const Icon = ({ c, children }: { c?: string; children: ReactNode }) => <span ari
 /** "Yangi bemor" sahifasi. `patient` berilsa — tahrirlash rejimi (bemor kartasidan). */
 export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: () => void }) {
   useTitle(patient ? patient.full_name : 'Yangi bemor');
-  const { branch, members } = useOrg();
+  const { branch, branches, members } = useOrg();
   const qc = useQueryClient();
   const bd = patient?.birth_date?.split('-') ?? [];
   const F0 = {
@@ -40,7 +40,7 @@ export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: ()
     g: patient?.gender === 'female' ? 'f' : patient?.gender === 'male' ? 'm' : 'u', imp: patient?.important_info ?? '', note: patient?.notes ?? '', card: '',
     y: bd[0] ?? '', mo: bd[1] ? String(Number(bd[1])) : '', d: bd[2] ? String(Number(bd[2])) : '',
     cur: patient?.curator_id ?? '', reg: patient?.registered_on ?? isoDate(new Date()), ch: patient?.contact_channel ?? '', src: patient?.source ?? '', payer: patient?.payer ?? '',
-    st: patient?.status_ids ?? [] as string[],
+    st: patient?.status_ids ?? [] as string[], br: patient?.home_branch_id ?? '',
   };
   const [f, setF] = useState(F0);
   const [photo, setPhoto] = useState<string | null>(patient?.photo_file_id ?? null);
@@ -67,8 +67,8 @@ export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: ()
         curator_id: f.cur || null, registered_on: f.reg, contact_channel: f.ch || null, source: f.src || null, payer: f.payer, status_ids: f.st,
       };
       let p: Patient;
-      if (patient) p = await db.update<Patient>('patients', patient.id, row);
-      else p = await db.insert<Patient>('patients', { ...row, home_branch_id: branch.id, card_number: f.card.trim() || null });
+      if (patient) p = await db.update<Patient>('patients', patient.id, f.br && f.br !== patient.home_branch_id ? { ...row, home_branch_id: f.br } : row);
+      else p = await db.insert<Patient>('patients', { ...row, home_branch_id: f.br || branch.id, card_number: f.card.trim() || null });
       if (photo === 'pending' && fileRef.current?.files?.[0]) {
         const fd = new FormData();
         fd.append('patient_id', p.id); fd.append('kind', 'image'); fd.append('file', fileRef.current.files[0]);
@@ -164,6 +164,13 @@ export function NewPatient({ patient, onDone }: { patient?: Patient; onDone?: ()
                 <select aria-label="Tug‘ilgan yil" value={f.y} onChange={(e) => set('y', e.target.value)} className={cx(SEL, 'w-[112px]')}><option value="">Yil</option>{Array.from({ length: 100 }, (_, i) => <option key={i} value={year - i}>{year - i}</option>)}</select>
                 {age !== null && age >= 0 && <span className="ml-1.5 text-[13px] text-sub">{age} yosh</span>}
               </span>
+            </Row>
+            <Row label="Asosiy filial" info="Bemor qaysi filialniki. O‘zgarsa, eski qabul, to‘lov va davolash tarixi o‘z filialida qoladi" htmlFor="npB">
+              <select id="npB" value={f.br || (patient ? '' : branch.id)} onChange={(e) => set('br', e.target.value)} className={cx(SEL, 'w-full max-w-[260px]')}>
+                {patient && !patient.home_branch_id && <option value="">—</option>}
+                {patient?.home_branch_id && !branches.some((b) => b.id === patient.home_branch_id) && <option value={patient.home_branch_id}>Boshqa filial</option>}
+                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
             </Row>
             <Row label="Kurator" info="Bemor bilan aloqa uchun mas’ul xodim" htmlFor="npK">
               <select id="npK" value={f.cur} onChange={(e) => set('cur', e.target.value)} className={cx(SEL, 'w-full')}><option value="">—</option>{curators.map((m) => <option key={m.user_id} value={m.user_id}>{m.full_name}</option>)}</select>
